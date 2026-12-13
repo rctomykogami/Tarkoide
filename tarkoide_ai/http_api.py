@@ -576,6 +576,24 @@ def create_http_server(
             qs = parse_qs(parsed.query)
 
             try:
+                if path in ("/favicon.ico", "/logo.svg"):
+                    meipass = getattr(sys, "_MEIPASS", None)
+                    assets_root = (
+                        Path(meipass) / "tarkoide_ai" / "assets"
+                        if meipass
+                        else Path(__file__).resolve().parent / "assets"
+                    )
+                    if path == "/favicon.ico":
+                        f_ico = assets_root / "tarkoide.ico"
+                        if f_ico.is_file():
+                            self._send_bytes(HTTPStatus.OK, "image/x-icon", f_ico.read_bytes())
+                            return
+                    else:
+                        f_svg = assets_root / "tarkoide-logo.svg"
+                        if f_svg.is_file():
+                            self._send_bytes(HTTPStatus.OK, "image/svg+xml; charset=utf-8", f_svg.read_bytes())
+                            return
+
                 if path == "/":
                     if on_window_active is not None:
                         on_window_active()

@@ -130,10 +130,18 @@ def open_desktop_window(url: str) -> Optional[subprocess.Popen]:
 
 
 def create_tactical_icon_image(size: int = 64):
-    """Generate TARKOIDE tactical dark-olive & sand 'T' icon image with Pillow."""
+    """Load official TARKOIDE tactical reticle icon (fallback to procedural if missing)."""
     from PIL import Image, ImageDraw
 
-    img = Image.new("RGBA", (size, size), (18, 20, 19, 255))
+    asset_png = get_bundle_root() / "tarkoide_ai" / "assets" / "tarkoide-icon-256.png"
+    if asset_png.is_file():
+        try:
+            with Image.open(asset_png) as src:
+                return src.convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)
+        except Exception:  # noqa: BLE001
+            pass
+
+    img = Image.new("RGBA", (size, size), (20, 23, 21, 255))
     draw = ImageDraw.Draw(img)
     pad = max(3, size // 14)
     # Tactical olive border

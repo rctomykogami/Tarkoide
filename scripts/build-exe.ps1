@@ -31,9 +31,14 @@ try {
     $appVersion = (& $venvPy -c "import tarkoide_ai; print(tarkoide_ai.__version__)").Trim()
     if (-not $appVersion) { $appVersion = "1.0.0-beta.2.0" }
 
-    # 1. Generate tactical .ico icon using Pillow
-    & $venvPy -c "from tarkoide_ai.desktop_app import create_tactical_icon_image; img = create_tactical_icon_image(256); img.save(r'$iconPath', format='ICO', sizes=[(256,256),(128,128),(64,64),(32,32),(16,16)])"
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $iconPath)) {
+    # 1. Use official tactical .ico from tarkoide_ai\assets\tarkoide.ico (fallback to Pillow)
+    $officialIco = Join-Path $root 'tarkoide_ai\assets\tarkoide.ico'
+    if (Test-Path -LiteralPath $officialIco) {
+        Copy-Item -LiteralPath $officialIco -Destination $iconPath -Force
+    } else {
+        & $venvPy -c "from tarkoide_ai.desktop_app import create_tactical_icon_image; img = create_tactical_icon_image(256); img.save(r'$iconPath', format='ICO', sizes=[(256,256),(128,128),(64,64),(32,32),(16,16)])"
+    }
+    if (-not (Test-Path -LiteralPath $iconPath)) {
         throw "No se pudo generar el icono tarkoide.ico"
     }
 
@@ -47,6 +52,7 @@ from pathlib import Path
 ROOT = Path(r"$rootEsc")
 DATAS = [
     (str(ROOT / "tarkoide_ai" / "ui" / "index.html"), "tarkoide_ai/ui"),
+    (str(ROOT / "tarkoide_ai" / "assets"), "tarkoide_ai/assets"),
     (str(ROOT / "scripts" / "ocr-extract.ps1"), "scripts"),
 ]
 HIDDEN = ["pystray._win32"]

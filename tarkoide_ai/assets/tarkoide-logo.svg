@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect x="0" y="0" width="512" height="512" rx="92" fill="#141715"/>
+  <!-- Outer tactical reticle ring -->
+  <circle cx="256" cy="256" r="172" fill="none" stroke="#C7B487" stroke-width="20"/>
+  <!-- 4 cardinal crosshair ticks -->
+  <rect x="246" y="48" width="20" height="82" fill="#C7B487"/>
+  <rect x="246" y="382" width="20" height="82" fill="#C7B487"/>
+  <rect x="48" y="246" width="82" height="20" fill="#C7B487"/>
+  <rect x="382" y="246" width="82" height="20" fill="#C7B487"/>
+  <!-- Military stencil 'T' top bar with bottom-outer chamfers -->
+  <polygon points="164,168 348,168 348,200 334,214 178,214 164,200" fill="#C7B487"/>
+  <!-- Military stencil 'T' vertical stem (clean stencil gap below top bar) -->
+  <rect x="230" y="226" width="52" height="126" fill="#C7B487"/>
+</svg>
