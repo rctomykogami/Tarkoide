@@ -88,4 +88,4 @@ TARKOIDE cumple estrictamente con las reglas de juego limpio (ver [SECURITY.md](
 
 ## Licencia
 
-Distribuido bajo licencia **MIT**. Consultá [LICENSE](LICENSE) para más detalles.
+Distribuido bajo licencia **GNU General Public License v3.0 (GPLv3)**. Consultá [LICENSE](LICENSE) para más detalles.

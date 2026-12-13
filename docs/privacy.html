@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy Policy — TARKOIDE</title>
+  <style>
+    :root {
+      --bg: #111312;
+      --panel: #191c1a;
+      --border: #2f3530;
+      --text: #e6e2d8;
+      --muted: #a4a298;
+      --sand: #c7b487;
+      --green: #7fb66b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      line-height: 1.65;
+    }
+    .wrap { max-width: 860px; margin: 0 auto; padding: 28px 20px 56px; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 24px;
+    }
+    header a { color: var(--sand); text-decoration: none; font-size: 14px; margin-left: 14px; }
+    h1 { margin: 0 0 6px; color: var(--sand); font-size: 28px; }
+    h2 { margin: 26px 0 8px; color: var(--sand); font-size: 19px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+    p, li { color: var(--muted); font-size: 15px; }
+    strong { color: var(--text); }
+    .box {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px 18px;
+      margin: 14px 0;
+    }
+    code {
+      background: #141715;
+      border: 1px solid var(--border);
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 13px;
+      color: var(--sand);
+    }
+    .meta { font-size: 13px; color: var(--muted); margin-bottom: 20px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <a href="./index.html" style="margin-left:0; font-weight:700; letter-spacing:1.5px;">← TARKOIDE</a>
+      <div>
+        <a href="./index.html">Home</a>
+        <a href="./terms.html">Terms of Service</a>
+      </div>
+    </header>
+
+    <h1>Privacy Policy / Política de Privacidad</h1>
+    <div class="meta">Effective Date: December 13, 2026 · Application: <strong>TARKOIDE</strong> (Open Source Windows Desktop Application)</div>
+
+    <div class="box">
+      <strong>Summary (English):</strong> TARKOIDE is a 100% local-first Windows desktop application with <strong>no developer-operated backend servers</strong>. We do not collect, store, sell, or share any of your personal data or Google user data. All game progress data stays strictly on your own PC and inside your own personal Google Drive / Google Sheets account.
+      <br /><br />
+      <strong>Resumen (Español):</strong> TARKOIDE es una aplicación de escritorio 100 % local para Windows, <strong>sin servidores centrales propios</strong>. No recopilamos, almacenamos, vendemos ni compartimos datos personales ni datos de Google. Todo tu progreso permanece exclusivamente en tu PC y en tu propia cuenta de Google Drive / Google Sheets.
+    </div>
+
+    <h2>1. Data Accessed via Google APIs</h2>
+    <p>When you voluntarily sign in with Google inside TARKOIDE, the application requests OAuth 2.0 (PKCE) authorization for the following scopes:</p>
+    <ul>
+      <li><code>https://www.googleapis.com/auth/drive.file</code> — Used exclusively to locate, create, and update files created by TARKOIDE itself: your personal <code>Tarkoide</code> Google Sheet and the portable <code>TARKOIDE_Estado_IA.md</code> progress summary. TARKOIDE cannot read, modify, or delete any other files in your Google Drive.</li>
+      <li><code>https://www.googleapis.com/auth/spreadsheets</code> — Used exclusively to read and write Escape from Tarkov quest progress tables (<code>T2_Eventos</code>, <code>T2_VistaIA</code>, <code>T2_Perfil</code>) within your designated <code>Tarkoide</code> spreadsheet so your progress can stay synchronized across your own Windows computers.</li>
+    </ul>
+
+    <h2>2. How Google User Data Is Used &amp; Stored</h2>
+    <ul>
+      <li><strong>Direct PC-to-Google communication:</strong> All Google API requests happen directly from your Windows computer to Google's official API endpoints (<code>oauth2.googleapis.com</code>, <code>sheets.googleapis.com</code>, <code>www.googleapis.com/drive/v3</code>). No data is ever transmitted to or stored on any server operated by the TARKOIDE developers.</li>
+      <li><strong>Local storage only:</strong> OAuth access/refresh tokens and local cache files are saved solely on your own computer under <code>%LOCALAPPDATA%\TarkoideDesktop</code> (or <code>TarkoideData\</code> if you enable Portable Mode).</li>
+      <li><strong>No selling, no ads, no third-party sharing:</strong> TARKOIDE does not display advertisements, does not use telemetry or analytics trackers, and never shares Google user data with third parties.</li>
+      <li><strong>AI / ML Model Training Prohibition:</strong> TARKOIDE does not transfer Google user data to any external AI provider automatically and does not use Google user data to train generalized AI/ML models. Any AI query via local MCP or exported Markdown is explicitly initiated by the user locally.</li>
+    </ul>
+
+    <h2>3. Google API Services User Data Policy (Limited Use Compliance)</h2>
+    <p>
+      TARKOIDE's use and transfer to any other app of information received from Google APIs will adhere to the
+      <a href="https://developers.google.com/terms/api-services-user-data-policy" style="color:var(--sand);" target="_blank" rel="noopener">Google API Services User Data Policy</a>,
+      including the <strong>Limited Use requirements</strong>.
+    </p>
+
+    <h2>4. Local Game Data &amp; Optional Integrations</h2>
+    <ul>
+      <li><strong>Escape from Tarkov Logs:</strong> TARKOIDE reads standard local <code>.log</code> text files strictly in read-only mode. Account/Profile identifiers from logs are one-way SHA-256 hashed before being written to your spreadsheet.</li>
+      <li><strong>Offline OCR:</strong> Screenshot scanning uses Windows' built-in local <code>Windows.Media.Ocr</code> engine completely offline; images are never uploaded anywhere.</li>
+      <li><strong>Public Catalogs &amp; Optional TarkovTracker:</strong> TARKOIDE fetches public game quest metadata from <code>json.tarkov.dev</code>. If you optionally enter a personal TarkovTracker API token, it is stored locally on your PC and communicated only with <code>api.tarkovtracker.org</code>.</li>
+    </ul>
+
+    <h2>5. Data Retention &amp; Revoking Access</h2>
+    <p>Because TARKOIDE operates no servers, you retain 100% control over your data at all times:</p>
+    <ul>
+      <li>You can disconnect Google inside TARKOIDE (<strong>Conectar IA &amp; Google → Cerrar sesión</strong>), which deletes the local token file immediately.</li>
+      <li>You can revoke TARKOIDE's Google OAuth permissions at any time from your <a href="https://myaccount.google.com/permissions" style="color:var(--sand);" target="_blank" rel="noopener">Google Account Permissions</a> page.</li>
+      <li>You can delete your <code>Tarkoide</code> spreadsheet and <code>TARKOIDE_Estado_IA.md</code> directly from your Google Drive, and delete <code>%LOCALAPPDATA%\TarkoideDesktop</code> to remove all local state.</li>
+    </ul>
+
+    <h2>6. Contact / Contacto</h2>
+    <p>
+      For privacy questions or security reports, please open an issue or private Security Advisory in the official TARKOIDE GitHub repository.
+    </p>
+  </div>
+</body>
+</html>

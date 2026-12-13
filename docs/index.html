@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TARKOIDE — Autonomous Escape from Tarkov Progress Assistant</title>
+  <meta name="description" content="TARKOIDE is a free, open-source (GPLv3), local-first Windows desktop assistant for Escape from Tarkov with Google Sheets sync, offline OCR, and universal AI integration (MCP & REST)." />
+  <style>
+    :root {
+      --bg: #111312;
+      --panel: #191c1a;
+      --card: #202421;
+      --border: #2f3530;
+      --border-hi: #4a5146;
+      --text: #e6e2d8;
+      --muted: #9b998f;
+      --sand: #c7b487;
+      --green: #7fb66b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      line-height: 1.6;
+    }
+    .wrap { max-width: 960px; margin: 0 auto; padding: 28px 20px 56px; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand h1 { margin: 0; font-size: 22px; letter-spacing: 2px; color: var(--sand); }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 12px;
+      border: 1px solid var(--border-hi);
+      color: var(--sand);
+      background: rgba(199, 180, 135, 0.08);
+    }
+    .badge.ok { border-color: rgba(127,182,107,0.5); color: var(--green); background: rgba(127,182,107,0.1); }
+    nav a {
+      color: var(--muted);
+      text-decoration: none;
+      margin-left: 16px;
+      font-size: 14px;
+    }
+    nav a:hover { color: var(--sand); }
+    .hero {
+      padding: 36px 0 28px;
+    }
+    .hero h2 {
+      margin: 0 0 12px;
+      font-size: 32px;
+      line-height: 1.2;
+      color: var(--text);
+    }
+    .hero p {
+      margin: 0 0 20px;
+      font-size: 16px;
+      color: var(--muted);
+      max-width: 740px;
+    }
+    .cta-row { display: flex; flex-wrap: wrap; gap: 12px; }
+    .btn {
+      display: inline-block;
+      padding: 10px 18px;
+      border-radius: 7px;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 14px;
+      border: 1px solid var(--border-hi);
+      color: var(--text);
+      background: var(--panel);
+    }
+    .btn.primary {
+      background: #283626;
+      border-color: var(--green);
+      color: #e8f5e2;
+    }
+    .btn:hover { filter: brightness(1.1); }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
+      margin: 22px 0 30px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 18px;
+    }
+    .card h3 { margin: 0 0 8px; font-size: 16px; color: var(--sand); }
+    .card p { margin: 0; font-size: 14px; color: var(--muted); }
+    .section {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 20px;
+      margin-bottom: 18px;
+    }
+    .section h3 { margin: 0 0 10px; color: var(--sand); }
+    .section ul { margin: 8px 0 0 20px; padding: 0; color: var(--muted); font-size: 14px; }
+    .section li { margin: 6px 0; }
+    code {
+      background: #141715;
+      border: 1px solid var(--border);
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 12px;
+      color: var(--sand);
+    }
+    footer {
+      margin-top: 36px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    footer a { color: var(--sand); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <h1>TARKOIDE</h1>
+        <span class="badge">v1.0.0-beta.2.0</span>
+        <span class="badge ok">Open Source · GPLv3</span>
+      </div>
+      <nav>
+        <a href="./index.html">Inicio</a>
+        <a href="./privacy.html">Privacy Policy</a>
+        <a href="./terms.html">Terms of Service</a>
+      </nav>
+    </header>
+
+    <section class="hero">
+      <h2>Autonomous, Local-First Quest Tracker &amp; AI Assistant for Escape from Tarkov</h2>
+      <p>
+        TARKOIDE runs 100% locally on your Windows PC. It reads standard Escape from Tarkov log files in strict
+        read-only mode, syncs your personal quest progress to your own Google Sheets spreadsheet, plans your pre-raid
+        keys and Found-in-Raid items, and connects your real progress to any AI assistant (ChatGPT, Claude, Gemini, DeepSeek, or MCP clients).
+      </p>
+      <div class="cta-row">
+        <a class="btn primary" href="../releases" id="btnReleases">Descargar para Windows (Portable)</a>
+        <a class="btn" href="./privacy.html">Política de Privacidad / Privacy Policy</a>
+      </div>
+    </section>
+
+    <div class="grid">
+      <div class="card">
+        <h3>Read-Only Log Tracking</h3>
+        <p>Automatically detects Steam and BSG Launcher logs with SHA-256 deduplication and strict Regular / Seasonal separation. Never reads game memory or modifies game files.</p>
+      </div>
+      <div class="card">
+        <h3>Your Own Google Sheets Cloud</h3>
+        <p>Optional 1-click Google Sign-In creates and syncs a private <code>Tarkoide</code> spreadsheet in your own Google Drive — no third-party central database, zero subscription fees.</p>
+      </div>
+      <div class="card">
+        <h3>Pre-Raid Checklist &amp; FIR Items</h3>
+        <p>Pick a map before loading in to see exact keys, MS2000 Markers, plant items, gear/time constraints, and accurate deduplicated Found-in-Raid item counts with automatic completion cross-out.</p>
+      </div>
+      <div class="card">
+        <h3>Offline Visual OCR &amp; Multi-PC Guard</h3>
+        <p>Built-in Windows OCR scans quest screenshots 100% offline. Multi-PC profile protection automatically isolates accounts on shared PCs so progress is never mixed.</p>
+      </div>
+      <div class="card">
+        <h3>Universal AI Gateway (MCP &amp; REST)</h3>
+        <p>Localhost-only MCP server (<code>127.0.0.1</code>) + OpenAPI REST API + portable Markdown brief so any AI assistant can answer questions based on your real Tarkov progress.</p>
+      </div>
+      <div class="card">
+        <h3>Optional TarkovTracker Sync</h3>
+        <p>Optionally link your personal TarkovTracker API v2.5 token for bidirectional progress sync, level tracking, and Prestige detection.</p>
+      </div>
+    </div>
+
+    <div class="section">
+      <h3>Why TARKOIDE requests Google API permissions (Transparency)</h3>
+      <p style="margin:0 0 8px; font-size:14px; color:var(--muted);">
+        TARKOIDE is a 100% local desktop application with <strong>no backend server</strong>. When you choose to connect your Google account, TARKOIDE requests only two minimal scopes:
+      </p>
+      <ul>
+        <li><code>https://www.googleapis.com/auth/drive.file</code> — Used strictly to locate, create, and update only the files created by TARKOIDE (your <code>Tarkoide</code> spreadsheet and portable <code>TARKOIDE_Estado_IA.md</code> summary). TARKOIDE cannot see or access unrelated files in your Google Drive.</li>
+        <li><code>https://www.googleapis.com/auth/spreadsheets</code> — Used strictly to read and append your own Escape from Tarkov quest events, consolidated AI view (<code>T2_VistaIA</code>), and PMC profile metadata (<code>T2_Perfil</code>) inside your personal <code>Tarkoide</code> spreadsheet.</li>
+      </ul>
+    </div>
+
+    <div class="section">
+      <h3>Fair Play &amp; Security Guarantee</h3>
+      <ul>
+        <li>Strictly read-only access to standard Escape from Tarkov <code>.log</code> text files.</li>
+        <li>Never inspects process memory, never injects DLLs, never intercepts network traffic, and never modifies game files.</li>
+        <li>100% Open Source under <strong>GNU GPLv3</strong> — every line of code is publicly auditable.</li>
+      </ul>
+    </div>
+
+    <footer>
+      <div>TARKOIDE — Unofficial open-source fan tool (GNU GPLv3). Not affiliated with Battlestate Games.</div>
+      <div>
+        <a href="./privacy.html">Privacy Policy</a> ·
+        <a href="./terms.html">Terms of Service</a>
+      </div>
+    </footer>
+  </div>
+</body>
+</html>
