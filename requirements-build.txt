@@ -1,0 +1,5 @@
+# Optional build dependencies for compiling standalone Windows executables (scripts/build-exe.ps1).
+# Running TARKOIDE from Python source requires ONLY the Python 3.11+ standard library.
+pyinstaller>=6.10
+pillow>=10.4
+pystray>=0.19.5

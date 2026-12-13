@@ -1,0 +1,1453 @@
+"""AI-agnostic quest progress consolidation, raid planning, and item tracking engine."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from .config import default_app_data_dir, load_config
+from .store import (
+    LoadedSnapshot,
+    NameCatalog,
+    fetch_tarkov_dev_catalog,
+    find_sync_folder,
+    load_cloud_cache_snapshot,
+    load_latest_snapshot,
+    load_name_catalogs,
+    load_rich_catalog_cached_only,
+)
+
+EVENT_TYPE_TO_STATUS = {
+    10: "Activa",
+    11: "Fallida",
+    12: "Completada",
+}
+
+MODE_TO_CATALOG_KEY = {
+    "Regular": "regular",
+    "PvpSeason": "pvp-season",
+    "PvE": "pve",
+}
+
+
+def parse_log_datetime(raw: str) -> Optional[datetime]:
+    """Parse TARKOIDE FechaLog strings cleanly (e.g. '2026-05-23 19:23:59.394')."""
+    if not raw or not isinstance(raw, str):
+        return None
+    cleaned = raw.strip().replace("T", " ").rstrip("Z")
+    # Strip timezone offset if present for naive local comparison
+    if len(cleaned) > 19 and cleaned[19] in "+-":
+        cleaned = cleaned[:19]
+    for fmt in (
+        "%Y-%m-%d %H:%M:%S.%f",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y.%m.%d %H:%M:%S.%f",
+        "%Y.%m.%d %H:%M:%S",
+    ):
+        try:
+            return datetime.strptime(cleaned[:26], fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def _normalize_text(value: str) -> str:
+    return value.strip().lower().replace("_", " ").replace("-", " ")
+
+
+@dataclass
+class ConsolidatedQuest:
+    mode: str
+    quest_id: str
+    name: str
+    name_source: str
+    status: str  # Activa | Completada | Fallida
+    trader: str
+    primary_map: str
+    maps: List[str]
+    min_level: Optional[int]
+    kappa_required: Optional[bool]
+    wiki_link: str
+    first_seen: str
+    last_event_time: str
+    last_event_type: int
+    event_count: int
+    profiles: List[str]
+    route_categories: List[str]
+    objectives: List[Dict[str, Any]] = field(default_factory=list)
+    events: List[Dict[str, Any]] = field(default_factory=list)
+
+    def to_compact_dict(self, include_objectives: bool = False) -> Dict[str, Any]:
+        data: Dict[str, Any] = {
+            "mode": self.mode,
+            "quest_id": self.quest_id,
+            "name": self.name,
+            "status": self.status,
+            "trader": self.trader,
+            "primary_map": self.primary_map,
+            "maps": self.maps,
+            "min_level": self.min_level,
+            "kappa_required": self.kappa_required,
+            "last_event_time": self.last_event_time,
+            "event_count": self.event_count,
+            "wiki_link": self.wiki_link,
+        }
+        if include_objectives:
+            data["objectives"] = self.objectives
+        return data
+
+
+class TarkoideConsolidator:
+    """Consolidates append-only TARKOIDE events with public Tarkov catalogs."""
+
+    def __init__(
+        self,
+        snapshot: LoadedSnapshot,
+        name_catalogs: Optional[Dict[str, NameCatalog]] = None,
+        rich_catalog: Optional[Dict[str, Dict[str, Any]]] = None,
+        rich_catalogs_by_mode: Optional[Dict[str, Dict[str, Dict[str, Any]]]] = None,
+    ) -> None:
+        self.snapshot = snapshot
+        self.name_catalogs = name_catalogs or {}
+        self.rich_catalogs_by_mode: Dict[str, Dict[str, Dict[str, Any]]] = (
+            rich_catalogs_by_mode or {}
+        )
+        if rich_catalog:
+            self.rich_catalog = rich_catalog
+        else:
+            merged: Dict[str, Dict[str, Any]] = {}
+            for cat in self.rich_catalogs_by_mode.values():
+                merged.update(cat)
+            self.rich_catalog = merged
+        self._quests: List[ConsolidatedQuest] = self._build_consolidated_quests()
+        self._by_mode_and_id: Dict[Tuple[str, str], ConsolidatedQuest] = {
+            (q.mode, q.quest_id): q for q in self._quests
+        }
+
+    @classmethod
+    def from_sync_folder(
+        cls,
+        sync_folder: Optional[str] = None,
+        allow_network_catalog: bool = False,
+        refresh_catalog: bool = False,
+        cache_dir: Optional[Path] = None,
+    ) -> "TarkoideConsolidator":
+        folder = find_sync_folder(sync_folder)
+        cache_path = (cache_dir or default_app_data_dir()) / "cloud_cache.json"
+        prefer_google_cache = False
+        if sync_folder is None:
+            try:
+                prefer_google_cache = load_config().sync_backend == "google_oauth"
+            except Exception:  # noqa: BLE001
+                prefer_google_cache = False
+
+        cache_snap = load_cloud_cache_snapshot(cache_path) if cache_path.is_file() else None
+        if prefer_google_cache and cache_snap is not None:
+            snapshot = cache_snap
+            name_catalogs = load_name_catalogs(folder) if folder is not None else {}
+        elif folder is not None:
+            snapshot = load_latest_snapshot(folder)
+            name_catalogs = load_name_catalogs(folder)
+        elif cache_snap is not None:
+            snapshot = cache_snap
+            name_catalogs = {}
+        else:
+            raise FileNotFoundError(
+                "No se encontro TarkoideSync ni cache local de Google Sheets. "
+                "Inicia sesion con Google en Configuracion o define TARKOIDE_SYNC_DIR."
+            )
+        rich_by_mode: Dict[str, Dict[str, Dict[str, Any]]] = {}
+        for cat_mode in ("regular", "pvp-season"):
+            if allow_network_catalog or refresh_catalog:
+                try:
+                    rich_by_mode[cat_mode] = fetch_tarkov_dev_catalog(
+                        game_mode=cat_mode, cache_dir=cache_dir, refresh=refresh_catalog
+                    )
+                except Exception:  # noqa: BLE001
+                    rich_by_mode[cat_mode] = load_rich_catalog_cached_only(
+                        game_mode=cat_mode, cache_dir=cache_dir
+                    )
+            else:
+                rich_by_mode[cat_mode] = load_rich_catalog_cached_only(
+                    game_mode=cat_mode, cache_dir=cache_dir
+                )
+        return cls(
+            snapshot=snapshot,
+            name_catalogs=name_catalogs,
+            rich_catalogs_by_mode=rich_by_mode,
+        )
+
+    def _get_rich_task(self, mode: str, quest_id: str) -> Optional[Dict[str, Any]]:
+        own_key = MODE_TO_CATALOG_KEY.get(mode, "regular")
+        own_cat = self.rich_catalogs_by_mode.get(own_key)
+        if own_cat and quest_id in own_cat:
+            return own_cat[quest_id]
+        return self.rich_catalog.get(quest_id)
+
+    def _resolve_name(self, mode: str, quest_id: str) -> Tuple[str, str]:
+        own_key = MODE_TO_CATALOG_KEY.get(mode, "regular")
+        own_cat = self.name_catalogs.get(own_key)
+        if own_cat and quest_id in own_cat.names:
+            return own_cat.names[quest_id], f"Catalogo propio ({own_key})"
+
+        rich_task = self.rich_catalog.get(quest_id)
+        if rich_task and rich_task.get("name"):
+            return str(rich_task["name"]), "tarkov.dev"
+
+        refs: List[Tuple[str, str]] = []
+        for k, cat in sorted(self.name_catalogs.items()):
+            if k != own_key and quest_id in cat.names:
+                refs.append((k, cat.names[quest_id]))
+        if refs:
+            first_name = refs[0][1]
+            if all(n == first_name for _, n in refs):
+                return first_name, f"Referencia otro modo ({'/'.join(k for k, _ in refs)})"
+            return f"Conflicto ({quest_id})", "Referencias en conflicto"
+
+        return f"Sin catalogo ({quest_id})", "Sin catalogo"
+
+    def _extract_catalog_meta(
+        self, mode: str, quest_id: str
+    ) -> Tuple[str, str, List[str], Optional[int], Optional[bool], str, List[Dict[str, Any]]]:
+        task = self._get_rich_task(mode, quest_id)
+        if not task:
+            return ("Desconocido", "Sin mapa", [], None, None, "", [])
+
+        trader_obj = task.get("trader") or {}
+        trader = str(trader_obj.get("name") or "Desconocido")
+
+        map_obj = task.get("map") or {}
+        primary_map = str(map_obj.get("name") or "Sin mapa unico")
+
+        maps_set: List[str] = []
+        if map_obj.get("name"):
+            maps_set.append(str(map_obj["name"]))
+
+        objectives: List[Dict[str, Any]] = []
+        for obj in task.get("objectives") or []:
+            if not isinstance(obj, dict):
+                continue
+            obj_maps = [
+                str(m.get("name"))
+                for m in (obj.get("maps") or [])
+                if isinstance(m, dict) and m.get("name")
+            ]
+            for mname in obj_maps:
+                if mname not in maps_set:
+                    maps_set.append(mname)
+
+            items_list: List[Dict[str, Any]] = []
+            for it in obj.get("items") or []:
+                if isinstance(it, dict) and it.get("name"):
+                    items_list.append(
+                        {
+                            "id": str(it.get("id", "")),
+                            "name": str(it.get("name")),
+                            "short_name": str(it.get("shortName") or it.get("name")),
+                        }
+                    )
+            if isinstance(obj.get("questItem"), dict) and obj["questItem"].get("name"):
+                qi = obj["questItem"]
+                items_list.append(
+                    {
+                        "id": str(qi.get("id", "")),
+                        "name": str(qi.get("name")),
+                        "short_name": str(qi.get("shortName") or qi.get("name")),
+                        "is_quest_item": True,
+                    }
+                )
+            if isinstance(obj.get("markerItem"), dict) and obj["markerItem"].get("name"):
+                mi = obj["markerItem"]
+                items_list.append(
+                    {
+                        "id": str(mi.get("id", "")),
+                        "name": str(mi.get("name")),
+                        "short_name": str(mi.get("shortName") or mi.get("name")),
+                        "is_marker_item": True,
+                    }
+                )
+
+            objectives.append(
+                {
+                    "id": str(obj.get("id", "")),
+                    "type": str(obj.get("type", "")),
+                    "description": str(obj.get("description", "")),
+                    "optional": bool(obj.get("optional", False)),
+                    "maps": obj_maps,
+                    "count": obj.get("count"),
+                    "found_in_raid": obj.get("foundInRaid"),
+                    "items": items_list,
+                }
+            )
+
+        min_level = task.get("minPlayerLevel")
+        kappa = task.get("kappaRequired")
+        wiki = str(task.get("wikiLink") or "")
+        return (trader, primary_map, maps_set, min_level, kappa, wiki, objectives)
+
+    def _build_consolidated_quests(self) -> List[ConsolidatedQuest]:
+        grouped: Dict[Tuple[str, str], List[Dict[str, Any]]] = defaultdict(list)
+        for ev in self.snapshot.events:
+            mode = str(ev.get("Modo", ""))
+            qid = str(ev.get("MisionID", ""))
+            if not mode or not qid:
+                continue
+            grouped[(mode, qid)].append(ev)
+
+        quests: List[ConsolidatedQuest] = []
+        for (mode, qid), evs in grouped.items():
+            # Sort strictly chronologically by FechaLog (fallback to EventoID for determinism)
+            sorted_evs = sorted(
+                evs,
+                key=lambda e: (
+                    parse_log_datetime(str(e.get("FechaLog", ""))) or datetime.min,
+                    str(e.get("FechaLog", "")),
+                    str(e.get("EventoID", "")),
+                ),
+            )
+            last_ev = sorted_evs[-1]
+            last_type = int(last_ev.get("Tipo", 0))
+            status = EVENT_TYPE_TO_STATUS.get(last_type, str(last_ev.get("Evento", "Desconocida")))
+
+            name, name_source = self._resolve_name(mode, qid)
+            trader, primary_map, maps, min_level, kappa, wiki, objectives = (
+                self._extract_catalog_meta(mode, qid)
+            )
+
+            profiles = sorted({str(e.get("Perfil", "")) for e in sorted_evs if e.get("Perfil")})
+            routes = sorted(
+                {
+                    str(e.get("CategoriaRuta", ""))
+                    for e in sorted_evs
+                    if e.get("CategoriaRuta")
+                }
+            )
+
+            quests.append(
+                ConsolidatedQuest(
+                    mode=mode,
+                    quest_id=qid,
+                    name=name,
+                    name_source=name_source,
+                    status=status,
+                    trader=trader,
+                    primary_map=primary_map,
+                    maps=maps,
+                    min_level=min_level,
+                    kappa_required=kappa,
+                    wiki_link=wiki,
+                    first_seen=str(sorted_evs[0].get("FechaLog", "")),
+                    last_event_time=str(last_ev.get("FechaLog", "")),
+                    last_event_type=last_type,
+                    event_count=len(sorted_evs),
+                    profiles=profiles,
+                    route_categories=routes,
+                    objectives=objectives,
+                    events=sorted_evs,
+                )
+            )
+
+        quests.sort(key=lambda q: (q.mode, q.last_event_time), reverse=True)
+        return quests
+
+    def get_summary(self) -> Dict[str, Any]:
+        by_mode: Dict[str, Dict[str, Any]] = {}
+        modes = sorted({str(e.get("Modo", "")) for e in self.snapshot.events if e.get("Modo")})
+        for mode in modes:
+            mode_events = [e for e in self.snapshot.events if e.get("Modo") == mode]
+            mode_quests = [q for q in self._quests if q.mode == mode]
+            status_counts: Dict[str, int] = defaultdict(int)
+            catalog_status_counts: Dict[str, int] = defaultdict(int)
+            operational_status_counts: Dict[str, int] = defaultdict(int)
+            for q in mode_quests:
+                status_counts[q.status] += 1
+                if q.name_source == "Sin catalogo":
+                    operational_status_counts[q.status] += 1
+                else:
+                    catalog_status_counts[q.status] += 1
+            dates = [
+                str(e.get("FechaLog", ""))
+                for e in mode_events
+                if e.get("FechaLog")
+            ]
+            by_mode[mode] = {
+                "events": len(mode_events),
+                "distinct_quests_observed": len(mode_quests),
+                "catalog_quests_observed": sum(catalog_status_counts.values()),
+                "operational_quests_observed": sum(operational_status_counts.values()),
+                "status_counts": dict(status_counts),
+                "catalog_status_counts": dict(catalog_status_counts),
+                "operational_status_counts": dict(operational_status_counts),
+                "profiles": sorted(
+                    {str(e.get("Perfil", "")) for e in mode_events if e.get("Perfil")}
+                ),
+                "first_event": min(dates) if dates else None,
+                "last_event": max(dates) if dates else None,
+            }
+
+        unassigned_events = sum(
+            1 for e in self.snapshot.events if not e.get("BaseProvisionalID")
+        )
+        return {
+            "source_type": self.snapshot.source_type,
+            "source_path": self.snapshot.source_path,
+            "snapshot_sha256": self.snapshot.snapshot_sha256,
+            "core_sha256": self.snapshot.core_sha256,
+            "total_events": self.snapshot.total_events,
+            "unassigned_base_events": unassigned_events,
+            "sheets_receipt_verified": self.snapshot.receipt is not None,
+            "sheets_imported_utc": (
+                self.snapshot.receipt.get("ImportadoUTC")
+                if self.snapshot.receipt
+                else None
+            ),
+            "rich_catalog_loaded": len(self.rich_catalog) > 0,
+            "rich_catalog_tasks": len(self.rich_catalog),
+            "name_catalogs_loaded": sorted(self.name_catalogs.keys()),
+            "cycles": self.snapshot.cycles,
+            "modes": by_mode,
+        }
+
+    def list_quests(
+        self,
+        mode: Optional[str] = None,
+        status: Optional[str] = None,
+        map_name: Optional[str] = None,
+        trader: Optional[str] = None,
+        kappa_only: bool = False,
+        search: Optional[str] = None,
+        include_objectives: bool = False,
+        limit: int = 100,
+    ) -> List[Dict[str, Any]]:
+        results: List[Dict[str, Any]] = []
+        norm_map = _normalize_text(map_name) if map_name else None
+        norm_trader = _normalize_text(trader) if trader else None
+        norm_search = _normalize_text(search) if search else None
+
+        for q in self._quests:
+            if mode and q.mode.lower() != mode.lower():
+                continue
+            if status and q.status.lower() != status.lower():
+                continue
+            if kappa_only and not q.kappa_required:
+                continue
+            if norm_trader and norm_trader not in _normalize_text(q.trader):
+                continue
+            if norm_map:
+                all_maps = [_normalize_text(m) for m in ([q.primary_map] + q.maps)]
+                if not any(norm_map in m for m in all_maps):
+                    continue
+            if norm_search:
+                if (
+                    norm_search not in _normalize_text(q.name)
+                    and norm_search not in q.quest_id.lower()
+                ):
+                    continue
+            results.append(q.to_compact_dict(include_objectives=include_objectives))
+            if len(results) >= limit:
+                break
+        return results
+
+    def plan_raid(
+        self,
+        mode: str = "PvpSeason",
+        map_name: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Group active quests by map to maximize objectives per raid."""
+        active = [
+            q
+            for q in self._quests
+            if q.mode.lower() == mode.lower() and q.status == "Activa"
+        ]
+        by_map: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        any_map: List[Dict[str, Any]] = []
+
+        for q in active:
+            target_maps = [m for m in q.maps if m and m != "Sin mapa unico"]
+            if not target_maps and q.primary_map not in ("Sin mapa", "Sin mapa unico", ""):
+                target_maps = [q.primary_map]
+
+            entry = {
+                "quest_id": q.quest_id,
+                "name": q.name,
+                "trader": q.trader,
+                "kappa_required": q.kappa_required,
+                "accepted_or_last_seen": q.last_event_time,
+                "objectives": [
+                    {
+                        "description": o["description"],
+                        "type": o["type"],
+                        "maps": o["maps"],
+                        "count": o["count"],
+                        "found_in_raid": o["found_in_raid"],
+                        "optional": o["optional"],
+                    }
+                    for o in q.objectives
+                ],
+                "wiki_link": q.wiki_link,
+            }
+            if not target_maps:
+                any_map.append(entry)
+            else:
+                for m in sorted(set(target_maps)):
+                    by_map[m].append(entry)
+
+        if map_name:
+            norm = _normalize_text(map_name)
+            by_map = {
+                m: qs for m, qs in by_map.items() if norm in _normalize_text(m)
+            }
+
+        ranked_maps = sorted(
+            (
+                {
+                    "map": m,
+                    "active_quest_count": len(qs),
+                    "quests": qs,
+                }
+                for m, qs in by_map.items()
+            ),
+            key=lambda item: (-item["active_quest_count"], item["map"]),
+        )
+
+        return {
+            "mode": mode,
+            "rich_catalog_loaded": len(self.rich_catalog) > 0,
+            "total_active_quests": len(active),
+            "maps_ranked": ranked_maps,
+            "any_map_or_unmapped_quests": any_map,
+        }
+
+    def items_to_keep(
+        self,
+        mode: str = "PvpSeason",
+        include_upcoming: bool = False,
+        fir_only: bool = False,
+        kappa_only: bool = False,
+    ) -> Dict[str, Any]:
+        """Aggregate items required for active (and optionally upcoming) quests."""
+        if not self.rich_catalog:
+            return {
+                "mode": mode,
+                "rich_catalog_loaded": False,
+                "warning": (
+                    "Catalogo enriquecido de tarkov.dev no cargado aun. "
+                    "Ejecuta `python -m tarkoide_ai.cli refresh-catalog` para descargar items y objetivos."
+                ),
+                "items": [],
+            }
+
+        completed_ids = {
+            q.quest_id
+            for q in self._quests
+            if q.mode.lower() == mode.lower() and q.status == "Completada"
+        }
+        active_ids = {
+            q.quest_id
+            for q in self._quests
+            if q.mode.lower() == mode.lower() and q.status == "Activa"
+        }
+
+        aggregated: Dict[Tuple[str, bool], Dict[str, Any]] = {}
+        choice_objectives: List[Dict[str, Any]] = []
+
+        def _collect_task(task_id: str, scope: str) -> None:
+            task = self._get_rich_task(mode, task_id)
+            if not task:
+                return
+            if kappa_only and not task.get("kappaRequired"):
+                return
+            task_name = str(task.get("name") or task_id)
+            trader_name = str((task.get("trader") or {}).get("name") or "Desconocido")
+            for obj in task.get("objectives") or []:
+                if not isinstance(obj, dict) or obj.get("optional"):
+                    continue
+                items = obj.get("items") or []
+                if not items:
+                    continue
+                is_fir = bool(obj.get("foundInRaid", False))
+                if fir_only and not is_fir:
+                    continue
+                qty = int(obj.get("count") or 1)
+                if len(items) > 1:
+                    # Multi-choice / category objective: keep separate so quantities are never multiplied per option
+                    sample_names = [
+                        str(it.get("name"))
+                        for it in items[:6]
+                        if isinstance(it, dict) and it.get("name")
+                    ]
+                    choice_objectives.append(
+                        {
+                            "quest_id": task_id,
+                            "quest_name": task_name,
+                            "trader": trader_name,
+                            "scope": scope,
+                            "description": str(obj.get("description") or ""),
+                            "count": qty,
+                            "found_in_raid": is_fir,
+                            "eligible_item_count": len(items),
+                            "sample_items": sample_names,
+                        }
+                    )
+                    continue
+
+                it = items[0]
+                if not isinstance(it, dict) or not it.get("name"):
+                    continue
+                item_name = str(it["name"])
+                key = (item_name, is_fir)
+                if key not in aggregated:
+                    aggregated[key] = {
+                        "item_name": item_name,
+                        "short_name": str(it.get("shortName") or item_name),
+                        "found_in_raid": is_fir,
+                        "total_count": 0,
+                        "quests": [],
+                    }
+                aggregated[key]["total_count"] += qty
+                aggregated[key]["quests"].append(
+                    {
+                        "quest_id": task_id,
+                        "quest_name": task_name,
+                        "trader": trader_name,
+                        "scope": scope,
+                        "count": qty,
+                        "kappa_required": bool(task.get("kappaRequired")),
+                    }
+                )
+
+        for qid in sorted(active_ids):
+            _collect_task(qid, "Activa")
+
+        if include_upcoming:
+            own_key = MODE_TO_CATALOG_KEY.get(mode, "regular")
+            cat_source = self.rich_catalogs_by_mode.get(own_key) or self.rich_catalog
+            for qid in sorted(cat_source.keys()):
+                if qid in completed_ids or qid in active_ids:
+                    continue
+                _collect_task(qid, "Pendiente/Futura")
+
+        items_sorted = sorted(
+            aggregated.values(),
+            key=lambda x: (not x["found_in_raid"], -x["total_count"], x["item_name"]),
+        )
+        return {
+            "mode": mode,
+            "rich_catalog_loaded": True,
+            "include_upcoming": include_upcoming,
+            "fir_only": fir_only,
+            "kappa_only": kappa_only,
+            "total_unique_items": len(items_sorted),
+            "items": items_sorted,
+            "choice_objectives_count": len(choice_objectives),
+            "choice_objectives": choice_objectives,
+        }
+
+    def prioritize_quests(
+        self,
+        mode: str = "PvpSeason",
+        trader: Optional[str] = None,
+        limit: int = 20,
+        goal: str = "all",
+        scope: str = "active",
+    ) -> Dict[str, Any]:
+        """Rank active or all catalog quests by chain unlock impact, Kappa, or a chosen unlock goal."""
+        from collections import deque
+
+        own_key = MODE_TO_CATALOG_KEY.get(mode, "regular")
+        cat_source = self.rich_catalogs_by_mode.get(own_key) or self.rich_catalog
+        goal_norm = (goal or "all").strip().lower()
+        scope_norm = (scope or "active").strip().lower()
+        if scope_norm not in ("active", "completed", "all"):
+            scope_norm = "active"
+
+        # Build reverse dependency graph: quest_id -> list of downstream quest IDs
+        dependents: Dict[str, List[str]] = defaultdict(list)
+        for tid, task in cat_source.items():
+            for req in task.get("taskRequirements") or []:
+                req_id = req.get("task_id") if isinstance(req, dict) else None
+                if not req_id and isinstance(req, dict) and isinstance(req.get("task"), dict):
+                    req_id = req["task"].get("id")
+                if req_id:
+                    dependents[str(req_id)].append(tid)
+
+        def _downstream_bfs(start_id: str) -> Tuple[Dict[str, int], List[str]]:
+            """Return {task_id: step_distance} for start_id (0) and all reachable downstream tasks."""
+            dist: Dict[str, int] = {start_id: 0}
+            direct_names = [
+                str((cat_source.get(d) or {}).get("name") or d)
+                for d in dependents.get(start_id, [])
+            ]
+            dq: deque = deque([(start_id, 0)])
+            while dq:
+                curr, d = dq.popleft()
+                for nxt in dependents.get(curr, []):
+                    if nxt not in dist:
+                        dist[nxt] = d + 1
+                        dq.append((nxt, d + 1))
+            return dist, direct_names
+
+        # Curated high-signal reward matchers derived directly from tarkov.dev task data
+        CONTAINER_KEYWORDS = (
+            ("epsilon", "Epsilon"),
+            ("t h i c c item", "THICC Item Case"),
+            ("thicc item", "THICC Item Case"),
+            ("t h i c c weapon", "THICC Weapon Case"),
+            ("thicc weapon", "THICC Weapon Case"),
+            ("s i c c", "SICC Pouch"),
+            ("sicc", "SICC Pouch"),
+            ("injector case", "Injector Case"),
+            ("weapon case", "Weapon Case"),
+            ("items case", "Items Case"),
+            ("magazine case", "Magazine Case"),
+            ("docs case", "Docs Case"),
+            ("key tool", "Keytool"),
+        )
+        META_AMMO_KEYWORDS = (
+            # Tier 4+ (penetration >= 40) + 12/70 Flechette & AP-20
+            ("m80a1", "7.62x51 M80A1 (T5)"),
+            ("m995", "5.56 M995 (T5)"),
+            ("m61", "7.62x51 M61 (T6)"),
+            ("7.62x54mm r bt", "7.62x54R BT (T5)"),
+            ("ap sx", "4.6 AP SX (T5)"),
+            ("5.45x39mm bs", "5.45 BS (T5)"),
+            ("7n39", "5.45 Igolnik (T6)"),
+            ("sp-6", "9x39 SP-6 (T4+)"),
+            (".300 blackout ap", ".300 AP (T4+)"),
+            (".300 blackout cbj", ".300 CBJ (T4)"),
+            ("7.62x39mm bp", "7.62x39 BP (T4+)"),
+            ("sig hybrid", "6.8 SIG Hybrid (T4+)"),
+            ("5.45x39mm bp", "5.45 BP (T4+)"),
+            ("7.62x54mm r ps", "7.62x54R PS (T4)"),
+            ("m855a1", "5.56 M855A1 (T4)"),
+            ("7.62x51mm m80", "7.62x51 M80 (T4)"),
+            ("pab-9", "9x39 PAB-9 (T4)"),
+            ("7n40", "5.45 7N40 (T4)"),
+            ("ap-m", ".366 AP-M (T4)"),
+            ("fmj sx", "4.6 FMJ SX (T4)"),
+            ("9.3x64mm fmj", "9.3x64 FMJ (T4)"),
+            ("ps12b", "12.7x55 PS12B (T4)"),
+            (".338 lapua magnum ap", ".338 Lapua AP (T6)"),
+            (".338 lapua magnum fmj", ".338 Lapua FMJ (T4+)"),
+            ("pbp", "9x19 PBP (T4)"),
+            ("ss190", "5.7 SS190 (T4)"),
+            ("flechette", "12/70 Flechette"),
+            ("ap-20", "12/70 AP-20"),
+        )
+        ARMOR_PLATES_KEYWORDS = (
+            # Tier 4+ ballistic plates, body armors & armored rigs (class >= 4)
+            ("cult locust", "Placa Cult Locust (T5)"),
+            ("granit 4 ballistic plate", "Placa Granit 4 (T5)"),
+            ("granit br4", "Placa Granit Br4 (T5)"),
+            ("korund-vm ballistic plates", "Placa Korund-VM (T5)"),
+            ("sapi level iii+", "Placa SAPI III+ (T5)"),
+            ("slaap plate", "Placa SLAAP Casco (T5)"),
+            ("kiba arms titan", "Placa Titan (T4)"),
+            ("iotv gen4 body armor (assault", "IOTV Gen4 Assault (T5)"),
+            ("iotv gen4 body armor (high mobility", "IOTV Gen4 HMK (T5)"),
+            ("fort redut-m", "FORT Redut-M (T5)"),
+            ("tactec", "TacTec (T5)"),
+            ("osprey mk4a plate carrier (assault", "Osprey MK4A Assault (T4)"),
+            ("strandhogg", "Strandhogg (T4)"),
+            ("skanda", "A18 Skanda (T4)"),
+            ("6b13 assault armor", "6B13 Flora (T4)"),
+            ("6b23-2 body armor", "6B23-2 (T4)"),
+        )
+        HELMETS_KEYWORDS = (
+            ("altyn assault helmet", "Altyn (T5)"),
+            ("rys-t assault helmet", "Rys-T (T5)"),
+            ("slaap plate", "Placa SLAAP Casco (T5)"),
+            ("ops-core fast mt super high cut", "Ops-Core FAST MT (T4)"),
+            ("ops-core fast multi-hit ballistic face shield", "FAST Face Shield (T3)"),
+            ("team wendy exfil ballistic helmet", "Team Wendy EXFIL (T4)"),
+            ("crye precision airframe helmet", "Crye AirFrame (T4)"),
+            ("devtac ronin respirator", "DevTac Ronin (T4)"),
+            ("atomic defense cqcm ballistic mask", "Máscara CQCM (T3)"),
+            ("galvion caiman hybrid helmet", "Galvion Caiman (T3)"),
+        )
+        INJECTORS_KEYWORDS = (
+            ("propital regenerative stimulant injector", "Propital"),
+            ("m.u.l.e. stimulant injector", "M.U.L.E."),
+            ("etg-change regenerative stimulant injector", "eTG-change"),
+            ("xtg-12 antidote injector", "xTG-12"),
+            ("adrenaline injector", "Adrenaline"),
+            ("morphine injector", "Morphine"),
+        )
+        WEAPONS_KEYWORDS = (
+            ("sig mcx-spear 6.8x51 assault rifle", "SIG MCX-SPEAR 6.8"),
+            ("sword international mk-18 .338", "Mk-18 .338 LM"),
+            ("accuracy international axmc .338", "AXMC .338 LM"),
+            ("sako trg m10 .338", "Sako TRG M10 .338"),
+            ("desert tech mdr 7.62x51 assault rifle", "MDR 7.62x51"),
+            ("cmmg mk47 mutant 7.62x39 assault rifle", "Mk47 Mutant"),
+            ("hk g28 7.62x51 marksman rifle", "HK G28"),
+            ("remington r11 rsass 7.62x51 marksman rifle", "RSASS 7.62x51"),
+            ("as val mod.4 9x39", "AS VAL MOD.4"),
+            ("sr-3m 9x39 compact assault rifle", "SR-3M 9x39"),
+            ("sr-2m veresk 9x21 submachine gun", "SR-2M Veresk"),
+            ("kalashnikov ak-308 7.62x51 assault rifle", "AK-308"),
+            ("kalashnikov ak-12 5.45x39 assault rifle", "AK-12 Silenced"),
+            ("hk 416a5 5.56x45 assault rifle", "HK 416A5"),
+            ("fn scar-l 5.56x45 assault rifle", "FN SCAR-L"),
+            ("colt m4a1 5.56x45 assault rifle", "Colt M4A1"),
+            ("lone star tx-15 dml 5.56x45 carbine", "TX-15 DML"),
+            ("tokarev avt-40 7.62x54r automatic rifle", "AVT-40"),
+            ("ash-12 12.7x55 assault rifle", "ASh-12"),
+            ("aklys defense velociraptor .300", "Velociraptor .300"),
+            ("tdi kriss vector gen.2 .45 acp", "KRISS Vector .45"),
+            ("tdi kriss vector gen.2 9x19", "KRISS Vector 9x19"),
+            ("sig mpx 9x19 submachine gun", "SIG MPX Silenced"),
+            ("mps auto assault-12 gen 2", "AA-12 Gen 2"),
+            ("mps auto assault-12 gen 1", "AA-12 Gen 1"),
+            ("saiga-12k 12ga automatic shotgun", "Saiga-12K"),
+            ("benelli m3 super 90", "Benelli M3"),
+            ("lobaev arms dvl-10", "DVL-10 Urbana"),
+            ("remington model 700 7.62x51", "Remington M700"),
+            ("orsis t-5000m 7.62x51", "ORSIS T-5000M"),
+            ("sv-98 7.62x54r bolt-action sniper rifle", "SV-98"),
+            ("tkpd 9.3x64 carbine", "TKPD 9.3x64"),
+            ("kalashnikov pkm 7.62x54r machine gun", "PKM 7.62x54R"),
+            ("fn40gl mk2 40mm grenade launcher", "FN40GL 40mm"),
+            ("rshg-2 72.5mm rocket launcher", "RShG-2 Lanzacohetes"),
+            ("ak-50 .50 bmg 24 inch barrel", "AK-50 .50 BMG"),
+            ("fn five-seven mk2 5.7x28 pistol", "Five-seveN MK2"),
+        )
+        GEAR_CRAFT_KEYWORDS = (
+            ("reap-ir", "REAP-IR Térmica"),
+            ("flir", "FLIR Térmica"),
+            ("zeus-pro", "Zeus-Pro Térmica"),
+            ("vortex razor", "Vortex Razor 1-6x"),
+            ("6sh118 raid backpack", "Mochila 6Sh118 Raid"),
+            ("blackjack 50 backpack", "Mochila Blackjack 50"),
+            ("cens proflex dx5", "Auriculares CENS DX5"),
+            ("afak tactical", "AFAK"),
+            ("surv12 field surgical kit", "Surv12"),
+            ("dorm room 314 marked key", "Llave Dorms 314 Marked"),
+            ("terragroup labs keycard (black)", "Labs Keycard Black"),
+            ("far-forward gps signal amplifier", "GPSA (Hideout)"),
+            ("advanced current converter", "MCC (Hideout)"),
+            ("microcontroller board", "Microcontroller (Hideout)"),
+            ("6-sten-140-m military battery", "Batería Militar"),
+        )
+
+        def _task_reward_hits(task_dict: Dict[str, Any], kw_table: Tuple[Tuple[str, str], ...], sources: Tuple[str, ...]) -> List[str]:
+            hits: List[str] = []
+            candidates: List[Tuple[str, str]] = []
+            if "items" in sources:
+                for it in task_dict.get("rewardItems") or []:
+                    candidates.append(("Recompensa", str(it.get("name") or "")))
+            if "offers" in sources:
+                for ou in task_dict.get("offerUnlocks") or []:
+                    candidates.append((f"LL{ou.get('level', 1)}", str(ou.get("name") or "")))
+            if "crafts" in sources:
+                for cu in task_dict.get("craftUnlocks") or []:
+                    candidates.append(("Craft", str(cu.get("name") or "")))
+            for src_tag, raw_name in candidates:
+                low = raw_name.lower()
+                for needle, label in kw_table:
+                    if needle in low:
+                        tag = f"{label} ({src_tag})" if src_tag == "Craft" and not label.startswith("Craft") else label
+                        if tag not in hits:
+                            hits.append(tag)
+                        break
+            return hits
+
+        def _evaluate_goal(
+            qid: str,
+            kappa_req: Optional[bool],
+            task_dict: Dict[str, Any],
+            dist_map: Dict[str, int],
+            target_goal: str,
+            direct_only: bool = False,
+        ) -> Optional[Dict[str, Any]]:
+            search_items = [(qid, 0)] if direct_only else list(dist_map.items())
+
+            if target_goal == "kappa":
+                if kappa_req:
+                    return {"badge": "Kappa", "detail": "Misión requerida directamente para Contenedor Kappa", "steps": 0, "bonus": 60}
+                if direct_only:
+                    return None
+                kappa_down = [
+                    (d, str((cat_source.get(tid) or {}).get("name") or tid))
+                    for tid, d in dist_map.items()
+                    if d > 0 and (cat_source.get(tid) or {}).get("kappaRequired")
+                ]
+                if kappa_down:
+                    kappa_down.sort(key=lambda x: (x[0], x[1]))
+                    min_d, first_nm = kappa_down[0]
+                    return {
+                        "badge": f"→ Kappa (+{min_d} paso{'s' if min_d != 1 else ''})",
+                        "detail": f"Desbloquea {len(kappa_down)} misión(es) Kappa (próxima: {first_nm})",
+                        "steps": min_d,
+                        "bonus": max(15, 50 - min_d * 5),
+                    }
+                return None
+
+            if target_goal == "containers":
+                best: List[Tuple[int, str, str]] = []
+                for tid, d in search_items:
+                    td = cat_source.get(tid) or (task_dict if tid == qid else {})
+                    for lbl in _task_reward_hits(td, CONTAINER_KEYWORDS, ("items", "offers")):
+                        best.append((d, lbl, str(td.get("name") or tid)))
+                if best:
+                    best.sort(key=lambda x: (x[0], x[1]))
+                    d0, lbl0, qnm0 = best[0]
+                    badge = lbl0 if d0 == 0 else f"→ {lbl0} (+{d0})"
+                    detail = f"Recompensa directa: {lbl0}" if d0 == 0 else f"Ruta a {lbl0} vía {qnm0} ({d0} paso{'s' if d0 != 1 else ''})"
+                    return {"badge": badge, "detail": detail, "steps": d0, "bonus": max(20, 75 - d0 * 8)}
+                return None
+
+            GOAL_KW_MAP = {
+                "meta_ammo": (META_AMMO_KEYWORDS, ("offers", "crafts"), 75),
+                "armor_plates": (ARMOR_PLATES_KEYWORDS, ("offers", "crafts"), 75),
+                "helmets": (HELMETS_KEYWORDS, ("offers", "crafts"), 72),
+                "injectors": (INJECTORS_KEYWORDS, ("offers", "crafts"), 72),
+                "weapons": (WEAPONS_KEYWORDS, ("offers", "crafts"), 72),
+                "gear_crafts": (GEAR_CRAFT_KEYWORDS, ("offers", "crafts"), 70),
+            }
+            if target_goal in GOAL_KW_MAP:
+                kw_tbl, srcs, base_bonus = GOAL_KW_MAP[target_goal]
+                best = []
+                for tid, d in search_items:
+                    td = cat_source.get(tid) or (task_dict if tid == qid else {})
+                    for lbl in _task_reward_hits(td, kw_tbl, srcs):
+                        best.append((d, lbl, str(td.get("name") or tid)))
+                if best:
+                    best.sort(key=lambda x: (x[0], x[1]))
+                    d0, lbl0, qnm0 = best[0]
+                    if d0 == 0:
+                        direct_lbls: List[str] = []
+                        for d_i, lbl_i, _ in best:
+                            if d_i == 0 and lbl_i not in direct_lbls:
+                                direct_lbls.append(lbl_i)
+                        badge = " · ".join(direct_lbls[:2])
+                        detail = f"Desbloquea directamente: {', '.join(direct_lbls)}"
+                    else:
+                        badge = f"→ {lbl0} (+{d0})"
+                        detail = f"Ruta a {lbl0} vía {qnm0} ({d0} paso{'s' if d0 != 1 else ''})"
+                    return {"badge": badge, "detail": detail, "steps": d0, "bonus": max(20, base_bonus - d0 * 8)}
+                return None
+
+            return None
+
+        GOAL_DEFS = [
+            ("all", "Todas"),
+            ("kappa", "Kappa"),
+            ("containers", "Contenedores"),
+            ("meta_ammo", "Municiones"),
+            ("armor_plates", "Armaduras y placas"),
+            ("helmets", "Cascos y visores"),
+            ("injectors", "Inyectores"),
+            ("weapons", "Armas"),
+            ("gear_crafts", "Equipo y crafts"),
+        ]
+        goal_counts: Dict[str, int] = {gid: 0 for gid, _ in GOAL_DEFS}
+
+        # Build status lookup for current mode
+        status_by_id: Dict[str, str] = {}
+        observed_by_id: Dict[str, ConsolidatedQuest] = {}
+        for q in self._quests:
+            if q.mode.lower() == mode.lower():
+                status_by_id[q.quest_id] = q.status
+                observed_by_id[q.quest_id] = q
+
+        # Build candidate items based on scope ("active", "completed", or "all")
+        candidates: List[Tuple[str, str, str, str, List[str], Optional[bool], Optional[int], str, str, Dict[str, Any]]] = []
+        if scope_norm == "active":
+            for q in self._quests:
+                if q.mode.lower() != mode.lower() or q.status != "Activa":
+                    continue
+                task = self._get_rich_task(mode, q.quest_id) or {}
+                candidates.append(
+                    (
+                        q.quest_id,
+                        q.name,
+                        q.trader,
+                        q.primary_map,
+                        q.maps,
+                        q.kappa_required,
+                        q.min_level,
+                        q.wiki_link,
+                        "Activa",
+                        task,
+                    )
+                )
+        elif scope_norm == "completed":
+            for q in self._quests:
+                if q.mode.lower() != mode.lower() or q.status != "Completada" or q.name_source == "Sin catalogo":
+                    continue
+                task = self._get_rich_task(mode, q.quest_id) or {}
+                candidates.append(
+                    (
+                        q.quest_id,
+                        q.name,
+                        q.trader,
+                        q.primary_map,
+                        q.maps,
+                        q.kappa_required,
+                        q.min_level,
+                        q.wiki_link,
+                        "Completada",
+                        task,
+                    )
+                )
+        else:
+            seen_ids: set = set()
+            for tid, task in cat_source.items():
+                seen_ids.add(tid)
+                st = status_by_id.get(tid, "Futura")
+                q_obs = observed_by_id.get(tid)
+                t_name = str(task.get("name") or (q_obs.name if q_obs else tid))
+                trader_nm, pmap, mlist, min_lvl, kappa_r, wlink, _ = self._extract_catalog_meta(mode, tid)
+                candidates.append(
+                    (
+                        tid,
+                        t_name,
+                        trader_nm,
+                        pmap,
+                        mlist,
+                        kappa_r,
+                        min_lvl,
+                        wlink,
+                        st,
+                        task,
+                    )
+                )
+            for q in self._quests:
+                if q.mode.lower() == mode.lower() and q.quest_id not in seen_ids and q.name_source != "Sin catalogo":
+                    candidates.append(
+                        (
+                            q.quest_id,
+                            q.name,
+                            q.trader,
+                            q.primary_map,
+                            q.maps,
+                            q.kappa_required,
+                            q.min_level,
+                            q.wiki_link,
+                            q.status,
+                            {},
+                        )
+                    )
+
+        direct_only = scope_norm in ("all", "completed")
+        norm_trader = _normalize_text(trader) if trader else None
+        status_rank = {"Activa": 0, "Futura": 1, "Fallida": 2, "Completada": 3}
+        ranked: List[Dict[str, Any]] = []
+
+        for qid, qname, qtrader, qpmap, qmaps, qkappa, qminlvl, qwiki, qstatus, task in candidates:
+            if norm_trader and norm_trader not in _normalize_text(qtrader):
+                continue
+            dist_map, direct_unlocks = _downstream_bfs(qid)
+            total_unlocks = max(0, len(dist_map) - 1)
+            trader_unlocks = list(task.get("traderUnlocks") or [])
+            standing_rewards = list(task.get("traderStandingRewards") or [])
+            trader_level = int(task.get("traderLevel") or 1)
+            has_prereqs = bool(task.get("taskRequirements"))
+
+            goal_counts["all"] += 1
+            for gid, _ in GOAL_DEFS:
+                if gid == "all":
+                    continue
+                if _evaluate_goal(qid, qkappa, task, dist_map, gid, direct_only=direct_only) is not None:
+                    goal_counts[gid] += 1
+
+            goal_eval: Optional[Dict[str, Any]] = None
+            if goal_norm != "all":
+                goal_eval = _evaluate_goal(qid, qkappa, task, dist_map, goal_norm, direct_only=direct_only)
+                if goal_eval is None:
+                    continue
+            else:
+                if qkappa:
+                    goal_eval = {"badge": "Kappa", "detail": "Requerida para Contenedor Kappa", "steps": 0, "bonus": 20}
+                elif trader_unlocks:
+                    goal_eval = {"badge": f"Trader: {', '.join(trader_unlocks)}", "detail": f"Desbloquea comerciante {', '.join(trader_unlocks)}", "steps": 0, "bonus": 50}
+
+            base_score = (
+                (50 if trader_unlocks else 0)
+                + (20 if qkappa else 0)
+                + (total_unlocks * 3)
+                + (len(direct_unlocks) * 5)
+            )
+            score = base_score + (int(goal_eval["bonus"]) if (goal_norm != "all" and goal_eval) else 0)
+            ranked.append(
+                {
+                    "priority_score": score,
+                    "quest_id": qid,
+                    "name": qname,
+                    "status": qstatus,
+                    "trader": qtrader,
+                    "trader_level": trader_level,
+                    "min_level": qminlvl,
+                    "primary_map": qpmap,
+                    "maps": qmaps,
+                    "kappa_required": qkappa,
+                    "experience": task.get("experience"),
+                    "direct_unlocks": direct_unlocks,
+                    "total_chain_unlocks": total_unlocks,
+                    "has_prereqs": has_prereqs,
+                    "trader_unlocks": trader_unlocks,
+                    "trader_standing_rewards": standing_rewards,
+                    "goal_badge": goal_eval["badge"] if goal_eval else "",
+                    "goal_detail": goal_eval["detail"] if goal_eval else "",
+                    "goal_steps": goal_eval["steps"] if goal_eval else None,
+                    "wiki_link": qwiki,
+                }
+            )
+
+        if scope_norm == "all":
+            ranked.sort(
+                key=lambda x: (
+                    status_rank.get(x["status"], 9),
+                    -x["priority_score"],
+                    -x["total_chain_unlocks"],
+                    x["name"],
+                )
+            )
+        elif goal_norm != "all":
+            ranked.sort(
+                key=lambda x: (
+                    x["goal_steps"] if x["goal_steps"] is not None else 99,
+                    -x["priority_score"],
+                    -x["total_chain_unlocks"],
+                    x["name"],
+                )
+            )
+        else:
+            ranked.sort(
+                key=lambda x: (
+                    -x["priority_score"],
+                    -x["total_chain_unlocks"],
+                    x["name"],
+                )
+            )
+
+        return {
+            "mode": mode,
+            "scope": scope_norm,
+            "goal": goal_norm,
+            "available_goals": [
+                {"id": gid, "label": glabel, "count": goal_counts[gid]}
+                for gid, glabel in GOAL_DEFS
+            ],
+            "rich_catalog_loaded": len(cat_source) > 0,
+            "total_active_considered": len(ranked),
+            "prioritized": ranked[:limit],
+        }
+
+    def quest_unlock_route(
+        self,
+        quest_id: str,
+        mode: str = "Regular",
+    ) -> Dict[str, Any]:
+        """Compute prerequisite chain AND downstream unlocks/rewards for a target quest."""
+        from collections import deque
+
+        own_key = MODE_TO_CATALOG_KEY.get(mode, "regular")
+        cat_source = self.rich_catalogs_by_mode.get(own_key) or self.rich_catalog
+        target = cat_source.get(quest_id)
+        if not target:
+            raise KeyError(f"Mision no encontrada en catalogo {mode}: {quest_id}")
+
+        status_by_id = {
+            q.quest_id: q.status
+            for q in self._quests
+            if q.mode.lower() == mode.lower()
+        }
+
+        # 1. Backward prerequisites (topological order from earliest prereq to target)
+        visited: set = set()
+        ordered_ids: List[str] = []
+
+        def _dfs(tid: str) -> None:
+            if tid in visited:
+                return
+            visited.add(tid)
+            t = cat_source.get(tid) or {}
+            for req in t.get("taskRequirements") or []:
+                if not isinstance(req, dict):
+                    continue
+                req_id = req.get("task_id")
+                if not req_id and isinstance(req.get("task"), dict):
+                    req_id = req["task"].get("id")
+                if req_id and str(req_id) in cat_source:
+                    _dfs(str(req_id))
+            ordered_ids.append(tid)
+
+        _dfs(quest_id)
+
+        steps: List[Dict[str, Any]] = []
+        remaining = 0
+        for tid in ordered_ids:
+            t = cat_source.get(tid) or {}
+            st = status_by_id.get(tid, "Futura")
+            is_target = tid == quest_id
+            if st != "Completada":
+                remaining += 1
+            steps.append(
+                {
+                    "quest_id": tid,
+                    "name": str(t.get("name") or tid),
+                    "trader": str((t.get("trader") or {}).get("name") or "Desconocido"),
+                    "trader_level": int(t.get("traderLevel") or 1),
+                    "min_level": t.get("minPlayerLevel"),
+                    "primary_map": str((t.get("map") or {}).get("name") or "Sin mapa unico"),
+                    "status": st,
+                    "is_target": is_target,
+                    "wiki_link": str(t.get("wikiLink") or ""),
+                }
+            )
+
+        # 2. Forward downstream chain (what completing this quest unlocks!)
+        dependents: Dict[str, List[str]] = defaultdict(list)
+        for tid, t in cat_source.items():
+            for req in t.get("taskRequirements") or []:
+                if not isinstance(req, dict):
+                    continue
+                req_id = req.get("task_id")
+                if not req_id and isinstance(req.get("task"), dict):
+                    req_id = req["task"].get("id")
+                if req_id:
+                    dependents[str(req_id)].append(tid)
+
+        down_dist: Dict[str, int] = {}
+        dq: deque = deque([(quest_id, 0)])
+        seen_down = {quest_id}
+        while dq:
+            curr, d = dq.popleft()
+            for nxt in dependents.get(curr, []):
+                if nxt not in seen_down:
+                    seen_down.add(nxt)
+                    down_dist[nxt] = d + 1
+                    dq.append((nxt, d + 1))
+
+        downstream_steps: List[Dict[str, Any]] = []
+        for tid, dist_val in sorted(
+            down_dist.items(),
+            key=lambda kv: (kv[1], str((cat_source.get(kv[0]) or {}).get("name") or kv[0])),
+        ):
+            t = cat_source.get(tid) or {}
+            downstream_steps.append(
+                {
+                    "quest_id": tid,
+                    "name": str(t.get("name") or tid),
+                    "trader": str((t.get("trader") or {}).get("name") or "Desconocido"),
+                    "trader_level": int(t.get("traderLevel") or 1),
+                    "primary_map": str((t.get("map") or {}).get("name") or "Sin mapa unico"),
+                    "status": status_by_id.get(tid, "Futura"),
+                    "steps_away": dist_val,
+                    "kappa_required": bool(t.get("kappaRequired")),
+                }
+            )
+
+        # 3. Direct unlocks/rewards on this quest itself (offers, crafts, non-currency items, trader unlocks)
+        direct_rewards: List[str] = []
+        for tr_u in target.get("traderUnlocks") or []:
+            direct_rewards.append(f"Comerciante: {tr_u}")
+        for ou in target.get("offerUnlocks") or []:
+            nm = str(ou.get("name") or "")
+            if nm:
+                tr_nm = str(ou.get("trader") or "")
+                lvl = int(ou.get("level") or 1)
+                tag = f"Compra ({tr_nm} LL{lvl}): {nm}" if tr_nm else f"Compra (LL{lvl}): {nm}"
+                if tag not in direct_rewards:
+                    direct_rewards.append(tag)
+        for cu in target.get("craftUnlocks") or []:
+            nm = str(cu.get("name") or "")
+            if nm:
+                tag = f"Craft (Nv.{int(cu.get('level') or 1)}): {nm}"
+                if tag not in direct_rewards:
+                    direct_rewards.append(tag)
+        for rit in target.get("rewardItems") or []:
+            nm = str(rit.get("name") or "")
+            if nm and nm.lower() not in ("roubles", "dollars", "euros"):
+                cnt = int(rit.get("count") or 1)
+                tag = f"Recompensa: {nm}" + (f" x{cnt}" if cnt > 1 else "")
+                if tag not in direct_rewards:
+                    direct_rewards.append(tag)
+
+        # Build explicit unlock conditions (trader LL, min PMC level, LLx quest counter, dialogue, prestige)
+        unlock_conditions: List[str] = []
+        tr_name_t = str((target.get("trader") or {}).get("name") or "")
+        tr_ll_t = int(target.get("traderLevel") or 1)
+        if tr_ll_t > 1 and tr_name_t:
+            unlock_conditions.append(f"{tr_name_t} LL{tr_ll_t}")
+        min_pl = target.get("minPlayerLevel")
+        if min_pl and int(min_pl) > 0:
+            unlock_conditions.append(f"Nivel PMC ≥ {int(min_pl)}")
+        for ex in target.get("extraRequirements") or []:
+            if ex and ex not in unlock_conditions:
+                unlock_conditions.append(str(ex))
+
+        return {
+            "mode": mode,
+            "target_quest_id": quest_id,
+            "target_name": str(target.get("name") or quest_id),
+            "trader_level": tr_ll_t,
+            "min_level": min_pl,
+            "unlock_conditions": unlock_conditions,
+            "has_prereqs": len(steps) > 1,
+            "total_steps": len(steps),
+            "remaining_steps": remaining,
+            "steps": steps,
+            "downstream_count": len(downstream_steps),
+            "downstream_steps": downstream_steps[:25],
+            "direct_rewards": direct_rewards[:12],
+        }
+
+    def recent_progress(
+        self,
+        days: int = 7,
+        mode: Optional[str] = None,
+        reference_date: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Summarize events within the last `days` relative to latest event or reference_date."""
+        parsed_events: List[Tuple[datetime, Dict[str, Any]]] = []
+        for ev in self.snapshot.events:
+            if mode and str(ev.get("Modo", "")).lower() != mode.lower():
+                continue
+            dt = parse_log_datetime(str(ev.get("FechaLog", "")))
+            if dt is not None:
+                parsed_events.append((dt, ev))
+
+        if not parsed_events:
+            return {
+                "mode": mode or "ALL",
+                "days": days,
+                "window_start": None,
+                "window_end": None,
+                "counts": {"Aceptada": 0, "Completada": 0, "Fallida": 0},
+                "events": [],
+            }
+
+        if reference_date:
+            ref_dt = parse_log_datetime(reference_date) or max(dt for dt, _ in parsed_events)
+        else:
+            ref_dt = max(dt for dt, _ in parsed_events)
+
+        cutoff = ref_dt - timedelta(days=days)
+        in_window = [
+            (dt, ev) for dt, ev in parsed_events if cutoff <= dt <= ref_dt
+        ]
+        in_window.sort(key=lambda item: item[0], reverse=True)
+
+        counts = {"Aceptada": 0, "Completada": 0, "Fallida": 0}
+        timeline: List[Dict[str, Any]] = []
+        for dt, ev in in_window:
+            ev_mode = str(ev.get("Modo", ""))
+            qid = str(ev.get("MisionID", ""))
+            ev_name = str(ev.get("Evento", ""))
+            if ev_name in counts:
+                counts[ev_name] += 1
+            qname, _ = self._resolve_name(ev_mode, qid)
+            q_obj = self._by_mode_and_id.get((ev_mode, qid))
+            timeline.append(
+                {
+                    "fecha": str(ev.get("FechaLog", "")),
+                    "mode": ev_mode,
+                    "evento": ev_name,
+                    "quest_id": qid,
+                    "quest_name": qname,
+                    "trader": q_obj.trader if q_obj else "Desconocido",
+                    "primary_map": q_obj.primary_map if q_obj else "Sin mapa",
+                }
+            )
+
+        return {
+            "mode": mode or "ALL",
+            "days": days,
+            "window_start": cutoff.strftime("%Y-%m-%d %H:%M:%S"),
+            "window_end": ref_dt.strftime("%Y-%m-%d %H:%M:%S"),
+            "total_events_in_window": len(timeline),
+            "counts": counts,
+            "events": timeline,
+        }
+
+    def quest_detail(
+        self, query: str, mode: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Lookup a quest by exact ID or case-insensitive name substring."""
+        norm = _normalize_text(query)
+        matches: List[ConsolidatedQuest] = []
+        for q in self._quests:
+            if mode and q.mode.lower() != mode.lower():
+                continue
+            if q.quest_id.lower() == query.strip().lower() or norm in _normalize_text(q.name):
+                matches.append(q)
+
+        if not matches:
+            return {"query": query, "found": False, "matches": []}
+
+        detailed = []
+        for q in matches[:10]:
+            d = q.to_compact_dict(include_objectives=True)
+            d["name_source"] = q.name_source
+            d["first_seen"] = q.first_seen
+            d["profiles"] = q.profiles
+            d["route_categories"] = q.route_categories
+            d["event_history"] = [
+                {
+                    "fecha": e.get("FechaLog"),
+                    "tipo": e.get("Tipo"),
+                    "evento": e.get("Evento"),
+                    "categoria_ruta": e.get("CategoriaRuta"),
+                }
+                for e in q.events
+            ]
+            detailed.append(d)
+
+        return {"query": query, "found": True, "count": len(matches), "matches": detailed}
+
+    def export_brief_markdown(self, mode: Optional[str] = None) -> str:
+        """Render a compact, portable Markdown brief usable by ANY AI chat."""
+        summary = self.get_summary()
+        lines: List[str] = [
+            "# TARKOIDE — Estado Consolidado del Jugador",
+            "",
+            f"- **Snapshot SHA-256:** `{summary['snapshot_sha256'][:16]}...`",
+            f"- **Eventos históricos totales:** `{summary['total_events']}`",
+            f"- **Recibo Sheets verificado:** `{'Sí' if summary['sheets_receipt_verified'] else 'No'}`"
+            + (
+                f" (`{summary['sheets_imported_utc']}`)"
+                if summary["sheets_imported_utc"]
+                else ""
+            ),
+            f"- **Catálogo enriquecido tarkov.dev:** `{'Cargado (' + str(summary['rich_catalog_tasks']) + ' misiones)' if summary['rich_catalog_loaded'] else 'Solo nombres locales'}`",
+            "",
+        ]
+
+        target_modes = [mode] if mode else sorted(summary["modes"].keys())
+        for m in target_modes:
+            minfo = summary["modes"].get(m)
+            if not minfo:
+                continue
+            sc = minfo["status_counts"]
+            lines.extend(
+                [
+                    f"## Modo: {m}",
+                    f"- Eventos: **{minfo['events']}** | Misiones observadas: **{minfo['distinct_quests_observed']}**",
+                    f"- Activas: **{sc.get('Activa', 0)}** | Completadas: **{sc.get('Completada', 0)}** | Fallidas: **{sc.get('Fallida', 0)}**",
+                    f"- Rango de logs: `{minfo['first_event']}` → `{minfo['last_event']}`",
+                    "",
+                ]
+            )
+            plan = self.plan_raid(mode=m)
+            if plan["maps_ranked"]:
+                lines.append("### Misiones activas agrupadas por mapa")
+                for mgroup in plan["maps_ranked"]:
+                    qnames = ", ".join(q["name"] for q in mgroup["quests"])
+                    lines.append(
+                        f"- **{mgroup['map']} ({mgroup['active_quest_count']}):** {qnames}"
+                    )
+                lines.append("")
+            if plan["any_map_or_unmapped_quests"]:
+                qnames = ", ".join(q["name"] for q in plan["any_map_or_unmapped_quests"])
+                lines.append(
+                    f"- **Sin mapa específico ({len(plan['any_map_or_unmapped_quests'])}):** {qnames}"
+                )
+                lines.append("")
+
+        return "\n".join(lines).strip() + "\n"

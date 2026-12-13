@@ -1,0 +1,52 @@
+# Python & Build Artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+.venv_build/
+venv/
+build/
+dist/
+*.spec
+.pytest_cache/
+*.egg-info/
+
+# Local runtime state, portable data, caches, logs & backups (NEVER commit player data)
+TarkoideData/
+portable.flag
+.cache/
+logs/
+backups/
+*.log
+*.lock
+*.tmp
+*.zip
+*.exe
+*.lnk
+*.bundle
+cloud_cache.json
+config.json
+multi_pc_status.json
+*.db
+*.sqlite*
+
+# Secrets, OAuth credentials & tokens (STRICTLY NEVER COMMIT)
+.env
+.env.*
+oauth_client*.json
+client_secret*.json
+google_tokens*.json
+tarkovtracker_token*.json
+*token*.json
+*secret*
+*credentials*
+*.pfx
+*.key
+*.pem
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

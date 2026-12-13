@@ -1,0 +1,1689 @@
+"""Automated unit and protocol tests for tarkoide_ai (synthetic data only)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import tempfile
+import threading
+import unittest
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+from tarkoide_ai.ai_connectors import (
+    connect_ai_client,
+    detect_ai_clients,
+    disconnect_ai_client,
+)
+from tarkoide_ai.config import (
+    TarkoideConfig,
+    default_app_data_dir,
+    is_portable_mode,
+    load_config,
+    save_config,
+)
+from tarkoide_ai.consolidator import TarkoideConsolidator
+from tarkoide_ai.google_cloud import (
+    CANONICAL_SHEETS,
+    apply_ocr_reconciliation_directly_to_sheets,
+    build_create_spreadsheet_payload,
+    cloud_cache_file_path,
+    generate_pkce_pair,
+    read_account_profile_from_sheet,
+    sanitize_cell_value,
+    sync_local_logs_directly_to_sheets,
+    upload_or_update_drive_markdown,
+    write_account_profile_to_sheet,
+)
+from tarkoide_ai.http_api import create_http_server
+from tarkoide_ai.hydrator import HydrationSafetyError, hydrate_core_from_snapshot
+from tarkoide_ai.log_reader import compute_huella, evaluate_profile_guard, scan_eft_logs
+from tarkoide_ai.mcp_server import TarkoideMCPServer
+from tarkoide_ai.merger import (
+    SYNC2_NOTE,
+    apply_ocr_reconciliation,
+    merge_snapshot_with_local_logs,
+    validate_sync2_snapshot,
+)
+from tarkoide_ai.multi_pc import export_universal_ai_bundle, run_multi_pc_cycle
+from tarkoide_ai.ocr_scanner import (
+    classify_eft_row_visual_status,
+    classify_screenshot_screen,
+    compare_ocr_with_current_progress,
+    extract_eft_account_profile,
+    extract_eft_structured_observations,
+    infer_completed_prerequisites,
+    match_ocr_lines_to_catalog,
+)
+from tarkoide_ai.store import (
+    EFT_GLOBAL_VAR_LL,
+    IntegrityError,
+    load_cloud_cache_snapshot,
+    load_latest_snapshot,
+    load_name_catalogs,
+    propagate_same_trader_ll,
+)
+from tarkoide_ai.tarkov_tracker import (
+    clear_tracker_token,
+    compare_tracker_with_current_progress,
+    compute_push_plan_to_tracker,
+    detect_prestige_change,
+    fetch_tracker_account_and_progress,
+    load_tracker_token,
+    parse_tracker_progress_payload,
+    push_level_to_tracker,
+    push_tasks_to_tracker,
+    save_tracker_token,
+)
+
+
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest().lower()
+
+
+def _write_synthetic_sync_dir(root: Path) -> tuple[str, dict]:
+    q_customs_1 = "a" * 24
+    q_customs_2 = "b" * 24
+    q_woods_1 = "c" * 24
+    q_done = "d" * 24
+    q_reg_only = "e" * 24
+
+    events = [
+        # PvpSeason: q_customs_1 accepted -> failed -> re-accepted (final: Activa)
+        {
+            "EventoID": "1" * 64,
+            "Perfil": "p" * 64,
+            "Modo": "PvpSeason",
+            "MisionID": q_customs_1,
+            "Tipo": 10,
+            "Evento": "Aceptada",
+            "FechaLog": "2026-12-01 10:00:00.000",
+            "BaseTemporal": "Local",
+            "BaseProvisionalID": "730f14d23f2b48c9b2c7f432c8d27212",
+            "CategoriaRuta": "Seasonal base provisional",
+        },
+        {
+            "EventoID": "2" * 64,
+            "Perfil": "p" * 64,
+            "Modo": "PvpSeason",
+            "MisionID": q_customs_1,
+            "Tipo": 11,
+            "Evento": "Fallida",
+            "FechaLog": "2026-12-02 12:00:00.000",
+            "BaseTemporal": "Local",
+            "BaseProvisionalID": "730f14d23f2b48c9b2c7f432c8d27212",
+            "CategoriaRuta": "Seasonal base provisional",
+        },
+        {
+            "EventoID": "3" * 64,
+            "Perfil": "p" * 64,
+            "Modo": "PvpSeason",
+            "MisionID": q_customs_1,
+            "Tipo": 10,
+            "Evento": "Aceptada",
+            "FechaLog": "2026-12-05 15:00:00.000",
+            "BaseTemporal": "Local",
+            "BaseProvisionalID": "730f14d23f2b48c9b2c7f432c8d27212",
+            "CategoriaRuta": "Seasonal base provisional",
+        },
+        # PvpSeason: q_customs_2 active
+        {
+            "EventoID": "4" * 64,
+            "Perfil": "p" * 64,
+            "Modo": "PvpSeason",
+            "MisionID": q_customs_2,
+            "Tipo": 10,
+            "Evento": "Aceptada",
+            "FechaLog": "2026-12-06 18:00:00.000",
+            "BaseTemporal": "Local",
+            "BaseProvisionalID": "730f14d23f2b48c9b2c7f432c8d27212",
+            "CategoriaRuta": "Seasonal base provisional",
+        },
+        # PvpSeason: q_woods_1 active
+        {
+            "EventoID": "5" * 64,
+            "Perfil": "p" * 64,
+            "Modo": "PvpSeason",
+            "MisionID": q_woods_1,
+            "Tipo": 10,
+            "Evento": "Aceptada",
+            "FechaLog": "2026-12-06 19:00:00.000",
+            "BaseTemporal": "Local",
+            "BaseProvisionalID": "730f14d23f2b48c9b2c7f432c8d27212",
+            "CategoriaRuta": "Seasonal base provisional",
+        },
+        # PvpSeason: q_done accepted then completed
+        {
+            "EventoID": "6" * 64,
+            "Perfil": "p" * 64,
+            "Modo": "PvpSeason",
+            "MisionID": q_done,
+            "Tipo": 10,
+            "Evento": "Aceptada",
+            "FechaLog": "2026-11-20 10:00:00.000",
+            "BaseTemporal": "Local",
+            "BaseProvisionalID": "730f14d23f2b48c9b2c7f432c8d27212",
+            "CategoriaRuta": "Seasonal base provisional",
+        },
+        {
+            "EventoID": "7" * 64,
+            "Perfil": "p" * 64,
+            "Modo": "PvpSeason",
+            "MisionID": q_done,
+            "Tipo": 12,
+            "Evento": "Completada",
+            "FechaLog": "2026-12-06 20:00:00.000",
+            "BaseTemporal": "Local",
+            "BaseProvisionalID": None,
+            "CategoriaRuta": "Apertura pendiente",
+        },
+        # Regular: q_reg_only active (must NOT leak into PvpSeason!)
+        {
+            "EventoID": "8" * 64,
+            "Perfil": "r" * 64,
+            "Modo": "Regular",
+            "MisionID": q_reg_only,
+            "Tipo": 10,
+            "Evento": "Aceptada",
+            "FechaLog": "2026-12-04 09:00:00.000",
+            "BaseTemporal": "Local",
+            "BaseProvisionalID": "8b40b9f9eda044cfb964aedd49020a0d",
+            "CategoriaRuta": "Regular base provisional",
+        },
+    ]
+
+    snapshot_doc = {
+        "Esquema": 1,
+        "Tipo": "Tarkoide evidencia local para sincronizacion futura",
+        "CoreSHA256": "c" * 64,
+        "RegistroSHA256": "d" * 64,
+        "TotalEventos": len(events),
+        "Ciclos": [
+            {
+                "Id": "8b40b9f9eda044cfb964aedd49020a0d",
+                "Modo": "Regular",
+                "Nombre": "Permanente - base historica",
+                "Estado": "Base provisional",
+                "EventosBase": 1,
+                "Habilitado": False,
+            },
+            {
+                "Id": "730f14d23f2b48c9b2c7f432c8d27212",
+                "Modo": "PvpSeason",
+                "Nombre": "Seasonal - base anterior",
+                "Estado": "Base provisional",
+                "EventosBase": 6,
+                "Habilitado": False,
+            },
+            {
+                "Id": "e8af7fa26cd24e0db8b02cf0fe52bddf",
+                "Modo": "PvpSeason",
+                "Nombre": "Seasonal - siguiente",
+                "Estado": "Pendiente de apertura",
+                "EventosBase": 0,
+                "Habilitado": False,
+            },
+        ],
+        "Eventos": events,
+    }
+    raw_snap = json.dumps(snapshot_doc, ensure_ascii=False).encode("utf-8")
+    snap_hash = _sha256_bytes(raw_snap)
+    (root / f"tarkoide2-seguimiento-{snap_hash}.json").write_bytes(raw_snap)
+
+    receipt_doc = {
+        "Esquema": 1,
+        "Tipo": "Tarkoide recibo Sheets",
+        "SnapshotSHA256": snap_hash,
+        "CoreSHA256": "c" * 64,
+        "RegistroSHA256": "d" * 64,
+        "TotalEventos": len(events),
+        "ImportadoUTC": "2026-12-06T23:24:13.075Z",
+    }
+    (root / f"tarkoide2-recibo-{snap_hash}.json").write_text(
+        json.dumps(receipt_doc), encoding="utf-8"
+    )
+
+    names_doc = {
+        "Esquema": 1,
+        "Modo": "pvp-season",
+        "Fuente": "https://json.tarkov.dev",
+        "CapturadoUTC": "2026-12-06T23:35:20.489Z",
+        "Misiones": [
+            {"Id": q_customs_1, "Nombre": "Background Check"},
+            {"Id": q_customs_2, "Nombre": "Bad Rep Evidence"},
+            {"Id": q_woods_1, "Nombre": "Ice Cream Cones"},
+            {"Id": q_done, "Nombre": "First in Line"},
+        ],
+    }
+    raw_names = json.dumps(names_doc).encode("utf-8")
+    names_hash = _sha256_bytes(raw_names)
+    (
+        root / f"tarkoide2-nombres-pvp-season-20261206T233520489Z-{names_hash}.json"
+    ).write_bytes(raw_names)
+
+    rich_catalog = {
+        q_customs_1: {
+            "id": q_customs_1,
+            "name": "Background Check",
+            "minPlayerLevel": 2,
+            "kappaRequired": True,
+            "wikiLink": "https://escapefromtarkov.fandom.com/wiki/Background_Check",
+            "trader": {"id": "t1", "name": "Prapor"},
+            "map": {"id": "m1", "name": "Customs"},
+            "objectives": [
+                {
+                    "id": "o1",
+                    "type": "findQuestItem",
+                    "description": "Obtain the bronze pocket watch on Customs",
+                    "optional": False,
+                    "maps": [{"id": "m1", "name": "Customs"}],
+                }
+            ],
+        },
+        q_customs_2: {
+            "id": q_customs_2,
+            "name": "Bad Rep Evidence",
+            "minPlayerLevel": 6,
+            "kappaRequired": True,
+            "wikiLink": "https://escapefromtarkov.fandom.com/wiki/Bad_Rep_Evidence",
+            "trader": {"id": "t1", "name": "Prapor"},
+            "map": {"id": "m1", "name": "Customs"},
+            "objectives": [
+                {
+                    "id": "o2",
+                    "type": "giveItem",
+                    "description": "Hand over 2 Flash drives",
+                    "optional": False,
+                    "count": 2,
+                    "foundInRaid": True,
+                    "maps": [{"id": "m1", "name": "Customs"}],
+                    "items": [{"id": "i1", "name": "Secure Flash drive", "shortName": "Flash drive"}],
+                }
+            ],
+        },
+        q_woods_1: {
+            "id": q_woods_1,
+            "name": "Ice Cream Cones",
+            "minPlayerLevel": 9,
+            "kappaRequired": True,
+            "wikiLink": "https://escapefromtarkov.fandom.com/wiki/Ice_Cream_Cones",
+            "trader": {"id": "t1", "name": "Prapor"},
+            "map": {"id": "m2", "name": "Woods"},
+            "taskRequirements": [{"task_id": q_customs_1, "status": ["complete"]}],
+            "objectives": [
+                {
+                    "id": "o3",
+                    "type": "giveItem",
+                    "description": "Hand over 3 6L31 60-round magazines",
+                    "optional": False,
+                    "count": 3,
+                    "foundInRaid": True,
+                    "maps": [{"id": "m2", "name": "Woods"}],
+                    "items": [{"id": "i2", "name": "AK-74 6L31 60-round magazine", "shortName": "6L31"}],
+                },
+                {
+                    "id": "o3b",
+                    "type": "giveItem",
+                    "description": "Hand over any 5 WARTECH rigs",
+                    "optional": False,
+                    "count": 5,
+                    "foundInRaid": True,
+                    "maps": [{"id": "m2", "name": "Woods"}],
+                    "items": [
+                        {"id": "i3", "name": "WARTECH Rig A", "shortName": "Rig A"},
+                        {"id": "i4", "name": "WARTECH Rig B", "shortName": "Rig B"},
+                    ],
+                },
+            ],
+        },
+        q_done: {
+            "id": q_done,
+            "name": "First in Line",
+            "minPlayerLevel": 1,
+            "kappaRequired": False,
+            "wikiLink": "https://escapefromtarkov.fandom.com/wiki/First_in_Line",
+            "trader": {"id": "t2", "name": "Therapist"},
+            "map": {"id": "m3", "name": "Ground Zero"},
+            "objectives": [],
+        },
+        q_reg_only: {
+            "id": q_reg_only,
+            "name": "Regular Exclusive Test",
+            "minPlayerLevel": 10,
+            "kappaRequired": False,
+            "wikiLink": "",
+            "trader": {"id": "t3", "name": "Skier"},
+            "map": {"id": "m4", "name": "Shoreline"},
+            "objectives": [],
+        },
+    }
+    return snap_hash, rich_catalog
+
+
+class TestTarkoideAI(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.sync_dir = Path(self.tmp.name)
+        self.snap_hash, self.rich_catalog = _write_synthetic_sync_dir(self.sync_dir)
+        self.snapshot = load_latest_snapshot(self.sync_dir)
+        self.names = load_name_catalogs(self.sync_dir)
+        self.consolidator = TarkoideConsolidator(
+            snapshot=self.snapshot,
+            name_catalogs=self.names,
+            rich_catalog=self.rich_catalog,
+        )
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_snapshot_integrity_and_receipt(self) -> None:
+        self.assertEqual(self.snapshot.snapshot_sha256, self.snap_hash)
+        self.assertEqual(self.snapshot.total_events, 8)
+        self.assertIsNotNone(self.snapshot.receipt)
+        self.assertEqual(self.snapshot.receipt["ImportadoUTC"], "2026-12-06T23:24:13.075Z")
+
+    def test_tampered_snapshot_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as bad_dir:
+            bad_path = Path(bad_dir) / f"tarkoide2-seguimiento-{'f' * 64}.json"
+            bad_path.write_text('{"Esquema":1,"TotalEventos":0,"Eventos":[]}', encoding="utf-8")
+            with self.assertRaises(FileNotFoundError):
+                load_latest_snapshot(Path(bad_dir))
+
+    def test_tampered_name_catalog_raises_integrity_error(self) -> None:
+        with tempfile.TemporaryDirectory() as bad_dir:
+            bad_cat = Path(bad_dir) / f"tarkoide2-nombres-regular-20261206T000000000Z-{'0' * 64}.json"
+            bad_cat.write_text('{"Misiones":[]}', encoding="utf-8")
+            with self.assertRaises(IntegrityError):
+                load_name_catalogs(Path(bad_dir))
+
+    def test_chronological_replay_and_mode_isolation(self) -> None:
+        summary = self.consolidator.get_summary()
+        self.assertEqual(summary["modes"]["PvpSeason"]["events"], 7)
+        self.assertEqual(summary["modes"]["Regular"]["events"], 1)
+        self.assertEqual(summary["modes"]["PvpSeason"]["status_counts"]["Activa"], 3)
+        self.assertEqual(summary["modes"]["PvpSeason"]["status_counts"]["Completada"], 1)
+        self.assertEqual(summary["modes"]["Regular"]["status_counts"]["Activa"], 1)
+
+        # Ensure Regular quest does not leak into PvpSeason queries
+        pvp_quests = self.consolidator.list_quests(mode="PvpSeason", status="Activa")
+        pvp_names = {q["name"] for q in pvp_quests}
+        self.assertEqual(pvp_names, {"Background Check", "Bad Rep Evidence", "Ice Cream Cones"})
+        self.assertNotIn("Regular Exclusive Test", pvp_names)
+
+    def test_raid_planner_ranks_maps_by_overlap(self) -> None:
+        plan = self.consolidator.plan_raid(mode="PvpSeason")
+        self.assertEqual(plan["total_active_quests"], 3)
+        self.assertEqual(plan["maps_ranked"][0]["map"], "Customs")
+        self.assertEqual(plan["maps_ranked"][0]["active_quest_count"], 2)
+        self.assertEqual(plan["maps_ranked"][1]["map"], "Woods")
+        self.assertEqual(plan["maps_ranked"][1]["active_quest_count"], 1)
+
+    def test_items_to_keep_fir_aggregation_and_choice_separation(self) -> None:
+        items = self.consolidator.items_to_keep(mode="PvpSeason", fir_only=True)
+        self.assertTrue(items["rich_catalog_loaded"])
+        # Specific items only: Flash drive + 6L31 (multi-choice rigs must NOT be duplicated into items!)
+        self.assertEqual(items["total_unique_items"], 2)
+        names = {it["item_name"]: it["total_count"] for it in items["items"]}
+        self.assertEqual(names["Secure Flash drive"], 2)
+        self.assertEqual(names["AK-74 6L31 60-round magazine"], 3)
+        self.assertNotIn("WARTECH Rig A", names)
+        self.assertEqual(items["choice_objectives_count"], 1)
+        self.assertEqual(items["choice_objectives"][0]["count"], 5)
+
+    def test_prioritize_quests_chain_unlocks(self) -> None:
+        prio = self.consolidator.prioritize_quests(mode="PvpSeason")
+        self.assertEqual(prio["total_active_considered"], 3)
+        # Background Check unlocks Ice Cream Cones so it must rank #1
+        top = prio["prioritized"][0]
+        self.assertEqual(top["name"], "Background Check")
+        self.assertEqual(top["total_chain_unlocks"], 1)
+        self.assertIn("Ice Cream Cones", top["direct_unlocks"])
+
+    def test_recent_progress_window(self) -> None:
+        prog = self.consolidator.recent_progress(
+            days=3, mode="PvpSeason", reference_date="2026-12-06 23:59:59"
+        )
+        # Only events from Dec 4–6 should be included (4 events: 3 Aceptada + 1 Completada)
+        self.assertEqual(prog["total_events_in_window"], 4)
+        self.assertEqual(prog["counts"]["Aceptada"], 3)
+        self.assertEqual(prog["counts"]["Completada"], 1)
+        self.assertEqual(prog["counts"]["Fallida"], 0)
+
+    def test_quest_detail_and_markdown_brief(self) -> None:
+        detail = self.consolidator.quest_detail("background check", mode="PvpSeason")
+        self.assertTrue(detail["found"])
+        self.assertEqual(detail["matches"][0]["status"], "Activa")
+        self.assertEqual(len(detail["matches"][0]["event_history"]), 3)
+
+        brief = self.consolidator.export_brief_markdown(mode="PvpSeason")
+        self.assertIn("Customs (2)", brief)
+        self.assertIn("Background Check", brief)
+
+    def test_mcp_server_protocol_end_to_end(self) -> None:
+        server = TarkoideMCPServer(consolidator_factory=lambda: self.consolidator)
+
+        # initialize
+        init_res = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"protocolVersion": "2024-11-05"},
+            }
+        )
+        self.assertIsNotNone(init_res)
+        self.assertEqual(init_res["result"]["serverInfo"]["name"], "tarkoide-mcp")
+
+        # notification returns None
+        notif = server.handle_request({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        self.assertIsNone(notif)
+
+        # tools/list
+        tools_res = server.handle_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+        tool_names = {t["name"] for t in tools_res["result"]["tools"]}
+        self.assertIn("tarkoide_plan_raid", tool_names)
+        self.assertIn("tarkoide_items_to_keep", tool_names)
+        self.assertIn("tarkoide_prioritize", tool_names)
+
+        # tools/call prioritize
+        prio_res = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 30,
+                "method": "tools/call",
+                "params": {"name": "tarkoide_prioritize", "arguments": {"mode": "PvpSeason"}},
+            }
+        )
+        prio_payload = json.loads(prio_res["result"]["content"][0]["text"])
+        self.assertEqual(prio_payload["prioritized"][0]["name"], "Background Check")
+
+        # tools/call
+        call_res = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "tarkoide_plan_raid", "arguments": {"mode": "PvpSeason"}},
+            }
+        )
+        payload = json.loads(call_res["result"]["content"][0]["text"])
+        self.assertEqual(payload["maps_ranked"][0]["map"], "Customs")
+
+        # resources/list & resources/read
+        res_list = server.handle_request({"jsonrpc": "2.0", "id": 4, "method": "resources/list"})
+        self.assertTrue(len(res_list["result"]["resources"]) >= 3)
+        res_read = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "resources/read",
+                "params": {"uri": "tarkoide://brief"},
+            }
+        )
+        self.assertIn("TARKOIDE", res_read["result"]["contents"][0]["text"])
+
+        # unknown method returns -32601
+        err_res = server.handle_request({"jsonrpc": "2.0", "id": 6, "method": "nope/invalid"})
+        self.assertEqual(err_res["error"]["code"], -32601)
+
+    def test_hydrator_builds_valid_3cycle_core_and_guards_existing(self) -> None:
+        with tempfile.TemporaryDirectory() as target_tmp:
+            troot = Path(target_tmp)
+            core_dir = troot / "Core"
+            backups_dir = troot / "Backups"
+
+            marker = hydrate_core_from_snapshot(self.snapshot, core_dir, backups_dir)
+            self.assertEqual(marker["TotalEventos"], 8)
+            self.assertEqual(marker["BaseEventos"], 7)
+            self.assertEqual(marker["PostBaseEventos"], 1)
+            self.assertTrue((core_dir / "evidencia-v1.json").is_file())
+            self.assertTrue((core_dir / "ciclos-v1.json").is_file())
+            self.assertTrue((core_dir / "almacen.lock").is_file())
+            self.assertTrue((core_dir / "hidratado-desde-nube.json").is_file())
+
+            ciclos = json.loads((core_dir / "ciclos-v1.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(ciclos["Ciclos"]), 3)
+            self.assertEqual(ciclos["TotalBase"], 7)
+
+            # Re-hydrating an already hydrated Core succeeds idempotently
+            marker2 = hydrate_core_from_snapshot(self.snapshot, core_dir, backups_dir)
+            self.assertEqual(marker2["TotalEventos"], 8)
+
+            # Removing the hydration marker simulates a real production Core -> must refuse overwrite!
+            (core_dir / "hidratado-desde-nube.json").unlink()
+            with self.assertRaises(HydrationSafetyError):
+                hydrate_core_from_snapshot(self.snapshot, core_dir, backups_dir)
+
+    def test_multi_pc_merge_deduplicates_and_passes_sync2_contract(self) -> None:
+        with tempfile.TemporaryDirectory() as merge_tmp:
+            mroot = Path(merge_tmp)
+            sync_dir = mroot / "TarkoideSync"
+            logs_dir = mroot / "Logs"
+            sdir = logs_dir / "log_2026.12.08_10-00-00_1.3.5.1.48982"
+            sync_dir.mkdir()
+            sdir.mkdir(parents=True)
+
+            reg_fp = compute_huella("Regular", "PlayerPC2", "777")
+            pvp_fp = compute_huella("PvpSeason", "PlayerPC2", "777")
+            q1 = "a" * 24
+            q2 = "b" * 24
+
+            base_events = [
+                {
+                    "EventoID": "1" * 64,
+                    "Perfil": reg_fp,
+                    "Modo": "Regular",
+                    "MisionID": q1,
+                    "Tipo": 10,
+                    "Evento": "Aceptada",
+                    "FechaLog": "2026-12-01 10:00:00.000",
+                    "BaseTemporal": "Local",
+                    "CicloVerificado": None,
+                    "BaseProvisionalID": "8b40b9f9eda044cfb964aedd49020a0d",
+                    "CategoriaRuta": "Regular base provisional",
+                },
+                {
+                    "EventoID": "2" * 64,
+                    "Perfil": pvp_fp,
+                    "Modo": "PvpSeason",
+                    "MisionID": q1,
+                    "Tipo": 10,
+                    "Evento": "Aceptada",
+                    "FechaLog": "2026-12-02 10:00:00.000",
+                    "BaseTemporal": "Local",
+                    "CicloVerificado": None,
+                    "BaseProvisionalID": "730f14d23f2b48c9b2c7f432c8d27212",
+                    "CategoriaRuta": "Seasonal base provisional",
+                },
+            ]
+            snap_doc = {
+                "Esquema": 1,
+                "Tipo": "Tarkoide evidencia local para sincronizacion futura",
+                "CoreSHA256": "c" * 64,
+                "RegistroSHA256": "d" * 64,
+                "TotalEventos": 2,
+                "Ciclos": [
+                    {
+                        "Id": "8b40b9f9eda044cfb964aedd49020a0d",
+                        "Modo": "Regular",
+                        "Nombre": "Permanente - base historica",
+                        "Estado": "Base provisional",
+                        "EventosBase": 1,
+                        "Habilitado": False,
+                    },
+                    {
+                        "Id": "730f14d23f2b48c9b2c7f432c8d27212",
+                        "Modo": "PvpSeason",
+                        "Nombre": "Seasonal - base anterior",
+                        "Estado": "Base provisional",
+                        "EventosBase": 1,
+                        "Habilitado": False,
+                    },
+                    {
+                        "Id": "e8af7fa26cd24e0db8b02cf0fe52bddf",
+                        "Modo": "PvpSeason",
+                        "Nombre": "Seasonal - siguiente",
+                        "Estado": "Pendiente de apertura",
+                        "EventosBase": 0,
+                        "Habilitado": False,
+                    },
+                ],
+                "Eventos": base_events,
+                "Nota": SYNC2_NOTE,
+            }
+            raw_snap = json.dumps(snap_doc, separators=(",", ":")).encode("utf-8")
+            snap_hash = _sha256_bytes(raw_snap)
+            (sync_dir / f"tarkoide2-seguimiento-{snap_hash}.json").write_bytes(raw_snap)
+            base_snap = load_latest_snapshot(sync_dir)
+
+            # PC2 log contains:
+            # - 1 duplicate of existing Regular event
+            # - 1 brand-new Regular event (Pendiente Regular)
+            # - 1 historical old-season PvpSeason event (<= seasonal base date -> Evidencia anterior pendiente)
+            (sdir / "2026.12.08_10-00-00 application_000.log").write_text(
+                "\n".join(
+                    [
+                        "2026-12-01 09:59:00.000|Info|application|Session mode: Regular",
+                        "2026-12-01 09:59:05.000|Info|application|ProfileId: PlayerPC2 AccountId: 777",
+                        "2026-12-01 11:59:00.000|Info|application|Session mode: PvpSeason",
+                        "2026-12-01 11:59:05.000|Info|application|ProfileId: PlayerPC2 AccountId: 777",
+                        "2026-12-08 11:00:00.000|Info|application|Session mode: Regular",
+                        "2026-12-08 11:00:05.000|Info|application|ProfileId: PlayerPC2 AccountId: 777",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            (sdir / "2026.12.08_10-00-00 push-notifications_000.log").write_text(
+                "\n".join(
+                    [
+                        f'2026-12-01 10:00:00.000|Info|push-notifications|Got notification | ChatMessageReceived {{"message":{{"type":10,"templateId":"{q1}"}}}}',
+                        f'2026-12-01 12:05:00.000|Info|push-notifications|Got notification | ChatMessageReceived {{"message":{{"type":12,"templateId":"{q2}"}}}}',
+                        f'2026-12-08 11:15:00.250|Info|push-notifications|Got notification | ChatMessageReceived {{"message":{{"type":12,"templateId":"{q2}"}}}}',
+                    ]
+                ),
+                encoding="utf-8",
+            )
+
+            report, merged_doc, _ = merge_snapshot_with_local_logs(
+                base_snapshot=base_snap,
+                logs_root=logs_dir,
+                output_dir=sync_dir,
+                dry_run=False,
+            )
+            self.assertEqual(report.existing_events, 2)
+            self.assertEqual(report.scanned_local_events, 3)
+            self.assertEqual(report.duplicates_skipped, 1)
+            self.assertEqual(report.new_events_added, 2)
+            self.assertEqual(report.total_merged_events, 4)
+            self.assertTrue(report.sync2_contract_valid)
+            self.assertEqual(report.sync2_plan_new_events, 2)
+            self.assertIsNotNone(report.written_path)
+
+            # Verify historical PvpSeason event received 'Evidencia anterior pendiente'
+            hist_pvp = [
+                e for e in merged_doc["Eventos"] if e["Modo"] == "PvpSeason" and e["MisionID"] == q2
+            ]
+            self.assertEqual(len(hist_pvp), 1)
+            self.assertEqual(hist_pvp[0]["CategoriaRuta"], "Evidencia anterior pendiente")
+
+            # Re-running merge against the newly written snapshot must add 0 duplicates (idempotent!)
+            latest = load_latest_snapshot(sync_dir)
+            report2, _, _ = merge_snapshot_with_local_logs(
+                base_snapshot=latest,
+                logs_root=logs_dir,
+                dry_run=True,
+            )
+            self.assertEqual(report2.new_events_added, 0)
+            self.assertEqual(report2.duplicates_skipped, 3)
+
+            # Verify Sync2 validator fails closed if Nota is tampered
+            bad_doc = dict(merged_doc)
+            bad_doc["Nota"] = "tampered"
+            with self.assertRaises(IntegrityError):
+                validate_sync2_snapshot(bad_doc)
+
+    def test_ocr_matcher_and_prerequisite_tree_inference(self) -> None:
+        q_chem1 = "1" * 24
+        q_chem2 = "2" * 24
+        q_chem3 = "3" * 24
+        q_bg = "4" * 24
+        catalog = {
+            q_chem1: {
+                "id": q_chem1,
+                "name": "Chemical - Part 1",
+                "trader": {"name": "Skier"},
+                "map": {"name": "Customs"},
+                "kappaRequired": True,
+                "taskRequirements": [],
+            },
+            q_chem2: {
+                "id": q_chem2,
+                "name": "Chemical - Part 2",
+                "trader": {"name": "Skier"},
+                "map": {"name": "Customs"},
+                "kappaRequired": True,
+                "taskRequirements": [{"task_id": q_chem1, "status": ["complete"]}],
+            },
+            q_chem3: {
+                "id": q_chem3,
+                "name": "Chemical - Part 3",
+                "trader": {"name": "Skier"},
+                "map": {"name": "Factory"},
+                "kappaRequired": True,
+                "taskRequirements": [{"task_id": q_chem2, "status": ["complete"]}],
+            },
+            q_bg: {
+                "id": q_bg,
+                "name": "Background Check",
+                "trader": {"name": "Prapor"},
+                "map": {"name": "Customs"},
+                "kappaRequired": True,
+                "taskRequirements": [],
+            },
+        }
+        # Simulate noisy EFT OCR lines (table columns + minor OCR typo "Backgr0und Check")
+        ocr_lines = [
+            ("shot1.png", "TASKS"),
+            ("shot1.png", "ACTIVE"),
+            ("shot1.png", "Chemical - Part 3   Factory   Active"),
+            ("shot1.png", "Backgr0und Check   Customs   Ready"),
+            ("shot1.png", "Customs"),
+            ("shot1.png", "Hand over the item 0/2"),
+        ]
+        report = match_ocr_lines_to_catalog(ocr_lines, catalog)
+        detected_names = {q["name"] for q in report["detected_active"]}
+        self.assertEqual(detected_names, {"Chemical - Part 3", "Background Check"})
+
+        # Prerequisite tree MUST infer BOTH Chemical - Part 2 and Chemical - Part 1!
+        inferred_names = {q["name"] for q in report["inferred_completed"]}
+        self.assertEqual(inferred_names, {"Chemical - Part 1", "Chemical - Part 2"})
+
+        # Direct digit mismatch guard: "Chemical - Part 2" must NOT fuzzy-match "Chemical - Part 1"
+        inferred_only = infer_completed_prerequisites([q_chem2], catalog)
+        self.assertEqual([x.name for x in inferred_only], ["Chemical - Part 1"])
+
+    def test_ocr_eft_visual_status_filtering_and_diff(self) -> None:
+        # 1. Exact RGB visual status classifier (calibrated on real EFT 1.0 UI)
+        self.assertEqual(classify_eft_row_visual_status([32, 23, 9], 0, 0), "Aceptada")
+        self.assertEqual(classify_eft_row_visual_status([13, 24, 30], 0, 0), "Completada")
+        self.assertEqual(classify_eft_row_visual_status([37, 12, 12], 38, 0), "Bloqueada")
+        self.assertEqual(classify_eft_row_visual_status([34, 35, 34], 0, 0), "No aceptada")
+        self.assertEqual(classify_eft_row_visual_status([20, 42, 20], 0, 12), "Aceptada (Lista para entregar)")
+        self.assertEqual(
+            classify_eft_row_visual_status([159, 157, 144], 0, 0, selected_status="Completada"),
+            "Completada",
+        )
+
+        # 2. Screen classifier rejects TARKOIDE & non-EFT full-size screenshots
+        tarkoide_img = {
+            "file": "tarkoide_ui.png",
+            "ok": True,
+            "width": 1280,
+            "height": 720,
+            "lines": [
+                {"text": "TARKOIDE", "x": 20, "y": 20, "width": 100, "height": 20},
+                {"text": "Escáner OCR local gratuito", "x": 20, "y": 80, "width": 200, "height": 20},
+                {"text": "Activas detectadas (25)", "x": 20, "y": 140, "width": 200, "height": 20},
+            ],
+        }
+        stype, _ = classify_screenshot_screen(tarkoide_img)
+        self.assertEqual(stype, "non_eft_tarkoide")
+
+        eft_img = {
+            "file": "eft_mechanic.png",
+            "ok": True,
+            "width": 1920,
+            "height": 1200,
+            "lines": [
+                {"text": "TRADING", "x": 58, "y": 27, "width": 65, "height": 13},
+                {"text": "SERVICES", "x": 321, "y": 27, "width": 70, "height": 12},
+                {"text": "Show completed", "x": 26, "y": 325, "width": 169, "height": 20},
+                {"text": "Show locked", "x": 216, "y": 325, "width": 134, "height": 20},
+                {"text": "ESSENTIAL TASKS", "x": 54, "y": 531, "width": 157, "height": 14},
+                {"text": "A Helping Hand", "x": 620, "y": 253, "width": 166, "height": 23},
+                {"text": "completed", "x": 1764, "y": 256, "width": 86, "height": 16},
+                # Left quest rows
+                {"text": "p Scout", "x": 20, "y": 390, "width": 82, "height": 23, "row_bg_rgb": [32, 23, 9], "lock_red_px": 0, "row_green_px": 0},
+                {"text": "Shady Contractor", "x": 88, "y": 658, "width": 151, "height": 17, "row_bg_rgb": [13, 24, 30], "lock_red_px": 0, "row_green_px": 0},
+                {"text": "p Hidden Layer", "x": 55, "y": 722, "width": 144, "height": 23, "row_bg_rgb": [37, 12, 12], "lock_red_px": 38, "row_green_px": 0},
+                {"text": "p A Helping Hand", "x": 56, "y": 929, "width": 157, "height": 23, "row_bg_rgb": [159, 157, 144], "lock_red_px": 0, "row_green_px": 0},
+                {"text": "Broadcast - Part 1", "x": 89, "y": 796, "width": 157, "height": 14, "row_bg_rgb": [34, 35, 34], "lock_red_px": 0, "row_green_px": 0},
+                # Right panel objective text (MUST be ignored!)
+                {"text": "Complete the task Broadcast - Part 2", "x": 900, "y": 600, "width": 300, "height": 18},
+                # Operational tasks divider + daily below (MUST be ignored!)
+                {"text": "OPERATIONAL TASKS", "x": 20, "y": 1065, "width": 219, "height": 24},
+                {"text": "Introduction", "x": 54, "y": 1128, "width": 136, "height": 14, "row_bg_rgb": [44, 34, 19], "lock_red_px": 0, "row_green_px": 0},
+            ],
+        }
+        obs, files = extract_eft_structured_observations({"images": [tarkoide_img, eft_img]})
+        self.assertFalse(files[0]["accepted"])
+        self.assertTrue(files[1]["accepted"])
+        self.assertEqual(files[1]["screen_type"], "eft_traders_tasks")
+
+        q_scout, q_shady, q_hidden, q_help, q_b1, q_b2, q_intro = [f"{i}" * 24 for i in range(1, 8)]
+        mini_cat = {
+            q_scout: {"id": q_scout, "name": "Scout", "trader": {"name": "Mechanic"}, "map": {"name": "Factory"}, "taskRequirements": []},
+            q_shady: {"id": q_shady, "name": "Shady Contractor", "trader": {"name": "Mechanic"}, "map": {"name": "Woods"}, "taskRequirements": []},
+            q_hidden: {"id": q_hidden, "name": "Hidden Layer", "trader": {"name": "Mechanic"}, "map": {"name": "Woods"}, "taskRequirements": [{"task_id": q_intro, "status": ["complete"]}]},
+            q_help: {"id": q_help, "name": "A Helping Hand", "trader": {"name": "Mechanic"}, "map": {"name": "Woods"}, "taskRequirements": []},
+            q_b1: {"id": q_b1, "name": "Broadcast - Part 1", "trader": {"name": "Mechanic"}, "map": {"name": "Lighthouse"}, "taskRequirements": []},
+            q_b2: {"id": q_b2, "name": "Broadcast - Part 2", "trader": {"name": "Mechanic"}, "map": {"name": "Streets"}, "taskRequirements": []},
+            q_intro: {"id": q_intro, "name": "Introduction", "trader": {"name": "Mechanic"}, "map": {"name": "Woods"}, "taskRequirements": []},
+        }
+        rep = match_ocr_lines_to_catalog(obs, mini_cat)
+        self.assertEqual([q["name"] for q in rep["detected_active"]], ["Scout"])
+        self.assertEqual({q["name"] for q in rep["detected_completed"]}, {"Shady Contractor", "A Helping Hand"})
+        self.assertEqual([q["name"] for q in rep["detected_available"]], ["Broadcast - Part 1"])
+        self.assertEqual([q["name"] for q in rep["detected_locked"]], ["Hidden Layer"])
+        # Locked quest Hidden Layer MUST NOT infer Introduction as completed!
+        self.assertEqual(rep["inferred_completed"], [])
+
+        # 3. Diff vs TARKOIDE detects conflict (A Helping Hand Activa in Tarkoide vs Completada in EFT)
+        diffs = compare_ocr_with_current_progress(
+            rep,
+            [
+                {"quest_id": q_help, "status": "Activa"},
+                {"quest_id": q_scout, "status": "Activa"},
+            ],
+        )
+        by_name = {d["name"]: d for d in diffs}
+        self.assertEqual(by_name["A Helping Hand"]["kind"], "conflict")
+        self.assertEqual(by_name["A Helping Hand"]["target_status"], "Completada")
+        self.assertEqual(by_name["Shady Contractor"]["kind"], "missing_in_tarkoide")
+        self.assertNotIn("Scout", by_name)  # matches!
+
+    def test_apply_ocr_reconciliation_additive_sync2_and_idempotent(self) -> None:
+        with tempfile.TemporaryDirectory() as rec_tmp:
+            rdir = Path(rec_tmp)
+            reg_fp = compute_huella("Regular", "OcrPlayer", "888")
+            q_existing_reg = "e" * 24
+            q_new_reg = "f" * 24
+            base_doc = {
+                "Esquema": 1,
+                "Tipo": "Tarkoide evidencia local para sincronizacion futura",
+                "CoreSHA256": "c" * 64,
+                "RegistroSHA256": "d" * 64,
+                "TotalEventos": 1,
+                "Ciclos": [
+                    {
+                        "Id": "8b40b9f9eda044cfb964aedd49020a0d",
+                        "Modo": "Regular",
+                        "Nombre": "Permanente - base historica",
+                        "Estado": "Base provisional",
+                        "EventosBase": 1,
+                        "Habilitado": False,
+                    },
+                    {
+                        "Id": "730f14d23f2b48c9b2c7f432c8d27212",
+                        "Modo": "PvpSeason",
+                        "Nombre": "Seasonal - base anterior",
+                        "Estado": "Base provisional",
+                        "EventosBase": 0,
+                        "Habilitado": False,
+                    },
+                    {
+                        "Id": "e8af7fa26cd24e0db8b02cf0fe52bddf",
+                        "Modo": "PvpSeason",
+                        "Nombre": "Seasonal - siguiente",
+                        "Estado": "Pendiente de apertura",
+                        "EventosBase": 0,
+                        "Habilitado": False,
+                    },
+                ],
+                "Eventos": [
+                    {
+                        "EventoID": "1" * 64,
+                        "Perfil": reg_fp,
+                        "Modo": "Regular",
+                        "MisionID": q_existing_reg,
+                        "Tipo": 10,
+                        "Evento": "Aceptada",
+                        "FechaLog": "2026-12-01 10:00:00.000",
+                        "BaseTemporal": "Local",
+                        "CicloVerificado": None,
+                        "BaseProvisionalID": "8b40b9f9eda044cfb964aedd49020a0d",
+                        "CategoriaRuta": "Regular base provisional",
+                    }
+                ],
+                "Nota": SYNC2_NOTE,
+            }
+            raw = json.dumps(base_doc, separators=(",", ":")).encode("utf-8")
+            h = _sha256_bytes(raw)
+            (rdir / f"tarkoide2-seguimiento-{h}.json").write_bytes(raw)
+            base_snap = load_latest_snapshot(rdir)
+
+            summary, merged_doc, _ = apply_ocr_reconciliation(
+                base_snapshot=base_snap,
+                mode="Regular",
+                updates=[
+                    {"quest_id": q_existing_reg, "target_status": "Completada"},
+                    {"quest_id": q_new_reg, "target_status": "Aceptada"},
+                ],
+                output_dir=rdir,
+                dry_run=False,
+            )
+            self.assertTrue(summary["sync2_contract_valid"])
+            self.assertEqual(summary["applied_count"], 2)
+            self.assertEqual(summary["total_events_after"], 3)
+            self.assertIsNotNone(summary["written_path"])
+            validate_sync2_snapshot(merged_doc)
+
+            # Re-applying the exact same updates against the newly written snapshot must be 100% idempotent (0 added)
+            updated_snap = load_latest_snapshot(rdir)
+            summary2, _, _ = apply_ocr_reconciliation(
+                base_snapshot=updated_snap,
+                mode="Regular",
+                updates=[
+                    {"quest_id": q_existing_reg, "target_status": "Completada"},
+                    {"quest_id": q_new_reg, "target_status": "Aceptada"},
+                ],
+                output_dir=rdir,
+                dry_run=False,
+            )
+            self.assertEqual(summary2["applied_count"], 0)
+            self.assertEqual(summary2["skipped_count"], 2)
+
+    def test_universal_ai_export_bundle_and_multi_pc_cycle(self) -> None:
+        with tempfile.TemporaryDirectory() as out_tmp:
+            out_dir = Path(out_tmp) / "exports"
+            info = export_universal_ai_bundle(
+                self.consolidator, out_dir, also_sync_drive_ai=False
+            )
+            self.assertTrue(Path(info["markdown"]).is_file())
+            self.assertTrue(Path(info["json"]).is_file())
+            self.assertTrue(Path(info["csv"]).is_file())
+            self.assertEqual(info["vista_ia_rows"], 5)
+
+            md_text = Path(info["markdown"]).read_text(encoding="utf-8")
+            self.assertIn("DeepSeek", md_text)
+            self.assertIn("Background Check", md_text)
+
+            csv_text = Path(info["csv"]).read_text(encoding="utf-8-sig")
+            self.assertIn("Modo,MisionID,Nombre,Estado", csv_text)
+            self.assertIn("Background Check", csv_text)
+
+            # Test multi-PC cycle against synthetic sync dir (cloud-only mode, no local logs)
+            st = run_multi_pc_cycle(
+                logs_dir=str(Path(out_tmp) / "no_logs"),
+                sync_dir=str(self.sync_dir),
+                publish=False,
+                export_dir=None,
+                write_status=False,
+            )
+            self.assertEqual(st.cloud_total_events, 8)
+            self.assertTrue(st.sheets_receipt_verified)
+            self.assertEqual(st.action_taken, "no_local_eft_logs_cloud_only")
+
+    def test_http_gateway_rest_openapi_and_mcp_streamable_http(self) -> None:
+        httpd = create_http_server(
+            host="127.0.0.1",
+            port=0,
+            consolidator_factory=lambda: self.consolidator,
+        )
+        port = httpd.server_address[1]
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base = f"http://127.0.0.1:{port}"
+            # 0. Desktop Web UI served at /
+            ui_html = urllib.request.urlopen(f"{base}/", timeout=5).read().decode("utf-8")
+            self.assertIn("TARKOIDE", ui_html)
+            self.assertIn("Plan de Raids", ui_html)
+            self.assertNotIn('id="btnCopyForAnyAI"', ui_html)
+            self.assertIn('id="btnCopyForAnyAI2"', ui_html)
+            self.assertIn("Paso 1 · Autorizar tu cuenta de Google", ui_html)
+            self.assertIn("Paso 2 · Crear o vincular tu planilla", ui_html)
+            self.assertIn("Paso 3 · Primera sincronización directa", ui_html)
+            self.assertIn('id="loadingOverlay"', ui_html)
+            self.assertIn('id="btnPickOcrFolder"', ui_html)
+            self.assertNotIn('id="cfgClientId"', ui_html)
+            self.assertIn('id="accountSlotBtn"', ui_html)
+            self.assertIn("Vincular Apps", ui_html)
+            self.assertIn('id="btnTtConnect"', ui_html)
+            self.assertIn('id="prioGoalSelect"', ui_html)
+            self.assertIn('id="prioScopeSelect"', ui_html)
+            self.assertIn('data-sort="trader"', ui_html)
+            self.assertNotIn('value="traders"', ui_html)
+
+            acc_st = json.loads(urllib.request.urlopen(f"{base}/api/account", timeout=5).read().decode("utf-8"))
+            self.assertIn("prestige", acc_st)
+            tt_st = json.loads(urllib.request.urlopen(f"{base}/api/apps/tarkovtracker/status", timeout=5).read().decode("utf-8"))
+            self.assertIn("connected", tt_st)
+
+            # 1. Health, OpenAPI 3.1, Startup & Google status
+            health = json.loads(urllib.request.urlopen(f"{base}/health", timeout=5).read().decode("utf-8"))
+            self.assertEqual(health["status"], "ok")
+
+            gstat = json.loads(urllib.request.urlopen(f"{base}/api/google/status", timeout=5).read().decode("utf-8"))
+            self.assertIn("signed_in", gstat)
+
+            startup_st = json.loads(urllib.request.urlopen(f"{base}/api/startup", timeout=5).read().decode("utf-8"))
+            self.assertIn("enabled", startup_st)
+
+            onb = json.loads(urllib.request.urlopen(f"{base}/api/onboarding", timeout=5).read().decode("utf-8"))
+            self.assertIn("ai_clients", onb)
+            self.assertIn("cloud_ready", onb)
+
+            openapi = json.loads(urllib.request.urlopen(f"{base}/openapi.json", timeout=5).read().decode("utf-8"))
+            self.assertEqual(openapi["openapi"], "3.1.0")
+            self.assertIn("/api/raid-plan", openapi["paths"])
+            self.assertIn("/mcp", openapi["paths"])
+
+            # 2. REST endpoints
+            plan = json.loads(urllib.request.urlopen(f"{base}/api/raid-plan?mode=PvpSeason", timeout=5).read().decode("utf-8"))
+            self.assertEqual(plan["maps_ranked"][0]["map"], "Customs")
+
+            csv_body = urllib.request.urlopen(f"{base}/api/vista-ia.csv", timeout=5).read().decode("utf-8-sig")
+            self.assertIn("Background Check", csv_body)
+
+            # 3. MCP Streamable HTTP (POST /mcp)
+            mcp_req = urllib.request.Request(
+                f"{base}/mcp",
+                data=json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 99,
+                        "method": "tools/call",
+                        "params": {"name": "tarkoide_prioritize", "arguments": {"mode": "PvpSeason"}},
+                    }
+                ).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            mcp_resp = json.loads(urllib.request.urlopen(mcp_req, timeout=5).read().decode("utf-8"))
+            prio_data = json.loads(mcp_resp["result"]["content"][0]["text"])
+            self.assertEqual(prio_data["prioritized"][0]["name"], "Background Check")
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            thread.join(timeout=2)
+
+    def test_desktop_config_and_google_cloud_helpers(self) -> None:
+        with tempfile.TemporaryDirectory() as app_tmp:
+            adir = Path(app_tmp)
+            cfg = TarkoideConfig(
+                default_mode="PvpSeason",
+                sync_backend="google_oauth",
+                spreadsheet_id="1TEST_SYNTHETIC_SPREADSHEET_ID_0000000001",
+            )
+            save_config(cfg, app_dir=adir)
+            loaded = load_config(app_dir=adir)
+            self.assertEqual(loaded.default_mode, "PvpSeason")
+            self.assertEqual(loaded.sync_backend, "google_oauth")
+            self.assertEqual(loaded.spreadsheet_id, cfg.spreadsheet_id)
+
+        verifier, challenge = generate_pkce_pair()
+        self.assertTrue(len(verifier) >= 40)
+        self.assertNotEqual(verifier, challenge)
+
+        payload = build_create_spreadsheet_payload("Tarkoide")
+        self.assertEqual(payload["properties"]["title"], "Tarkoide")
+        titles = [s["properties"]["title"] for s in payload["sheets"]]
+        self.assertEqual(titles, [t for t, _ in CANONICAL_SHEETS])
+        self.assertIn("T2_VistaIA", titles)
+        self.assertIn("T2_Eventos", titles)
+
+        # Formula injection guard parity
+        self.assertEqual(sanitize_cell_value("=IMPORTXML(...)"), "'=IMPORTXML(...)")
+        self.assertEqual(sanitize_cell_value("Background Check"), "Background Check")
+
+    def test_one_click_ai_client_connectors_backup_and_preserve_siblings(self) -> None:
+        with tempfile.TemporaryDirectory() as home_tmp:
+            fake_home = Path(home_tmp) / "home"
+            fake_appdata = Path(home_tmp) / "appdata"
+            agy_cfg = fake_home / ".gemini" / "config" / "mcp_config.json"
+            agy_cfg.parent.mkdir(parents=True, exist_ok=True)
+            agy_cfg.write_text(
+                json.dumps({"mcpServers": {"other-tool": {"command": "echo"}}}),
+                encoding="utf-8",
+            )
+
+            before = {c["id"]: c for c in detect_ai_clients(home_dir=fake_home, appdata_dir=fake_appdata)}
+            self.assertTrue(before["antigravity"]["installed"])
+            self.assertFalse(before["antigravity"]["connected"])
+
+            res = connect_ai_client("antigravity", home_dir=fake_home, appdata_dir=fake_appdata)
+            self.assertTrue(res["connected"])
+            self.assertIsNotNone(res["backup_path"])
+            self.assertTrue(Path(res["backup_path"]).is_file())
+
+            saved = json.loads(agy_cfg.read_text(encoding="utf-8"))
+            self.assertIn("other-tool", saved["mcpServers"])
+            self.assertIn("tarkoide", saved["mcpServers"])
+
+            after = {c["id"]: c for c in detect_ai_clients(home_dir=fake_home, appdata_dir=fake_appdata)}
+            self.assertTrue(after["antigravity"]["connected"])
+
+            disc = disconnect_ai_client("antigravity", home_dir=fake_home, appdata_dir=fake_appdata)
+            self.assertFalse(disc["connected"])
+            saved_after = json.loads(agy_cfg.read_text(encoding="utf-8"))
+            self.assertIn("other-tool", saved_after["mcpServers"])
+            self.assertNotIn("tarkoide", saved_after["mcpServers"])
+
+    def test_direct_google_sheets_bidirectional_sync_and_offline_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            troot = Path(tmp)
+            app_dir = troot / "app"
+            logs_dir = troot / "Logs"
+            sdir = logs_dir / "log_2026.12.10_10-00-00_1.3.5.1.48982"
+            sdir.mkdir(parents=True)
+
+            reg_fp = compute_huella("Regular", "DirectUser", "555")
+            q1 = "a" * 24
+            q2 = "b" * 24
+
+            (sdir / "2026.12.10_10-00-00 application_000.log").write_text(
+                "\n".join(
+                    [
+                        "2026-12-10 09:59:00.000|Info|application|Session mode: Regular",
+                        "2026-12-10 09:59:05.000|Info|application|ProfileId: DirectUser AccountId: 555",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            (sdir / "2026.12.10_10-00-00 push-notifications_000.log").write_text(
+                "\n".join(
+                    [
+                        f'2026-12-10 10:00:00.000|Info|push-notifications|Got notification | ChatMessageReceived {{"message":{{"type":10,"templateId":"{q1}"}}}}',
+                        f'2026-12-10 10:05:00.000|Info|push-notifications|Got notification | ChatMessageReceived {{"message":{{"type":12,"templateId":"{q2}"}}}}',
+                    ]
+                ),
+                encoding="utf-8",
+            )
+
+            api_calls: list = []
+
+            def fake_api(url: str, access_token: str, method: str = "GET", body=None, timeout: int = 25):
+                api_calls.append((method, url, body))
+                if "fields=sheets.properties.title" in url:
+                    return {"sheets": [{"properties": {"title": "T2_Eventos"}}]}
+                if ":batchUpdate" in url:
+                    return {}
+                if "T2_Eventos%21A2%3AJ" in url:
+                    # Sheet already has q1 Accepted -> must be skipped as duplicate!
+                    return {
+                        "values": [
+                            [
+                                "9" * 64,
+                                reg_fp,
+                                "Regular",
+                                q1,
+                                "10",
+                                "Aceptada",
+                                "2026-12-10 10:00:00.000",
+                                "Local",
+                                "2026-12-10T10:00:00Z",
+                                "prev",
+                            ]
+                        ]
+                    }
+                if ":append" in url:
+                    return {"updates": {"updatedRows": len(body["values"])}}
+                if "T2_VistaIA" in url and method == "PUT":
+                    return {"updatedRows": len(body["values"]), "updatedRange": "T2_VistaIA!A1:M3"}
+                return {}
+
+            uploads: list = []
+
+            def fake_upload(url: str, access_token: str, method: str, content_type: str, raw_bytes: bytes, timeout: int = 30):
+                uploads.append((method, url, content_type, raw_bytes))
+                return {"id": "md_file_1", "name": "TARKOIDE_Estado_IA.md"}
+
+            res = sync_local_logs_directly_to_sheets(
+                access_token="fake-token",
+                spreadsheet_id="sheet123",
+                logs_root=logs_dir,
+                rich_catalog=self.rich_catalog,
+                app_dir=app_dir,
+                dry_run=False,
+                api_fn=fake_api,
+                upload_fn=fake_upload,
+            )
+            self.assertEqual(res["tabs_created"], ["T2_VistaIA"])
+            self.assertEqual(res["remote_events_before"], 1)
+            self.assertEqual(res["local_events_scanned"], 2)
+            self.assertEqual(res["duplicates_skipped"], 1)
+            self.assertEqual(res["events_appended"], 1)
+            self.assertEqual(res["total_events_after"], 2)
+            self.assertEqual(res["vista_ia_rows_written"], 3)  # 1 header + 2 quests
+            self.assertIsNotNone(res["drive_markdown"])
+            self.assertTrue(res["drive_markdown"]["created"])
+            self.assertEqual(res["drive_markdown"]["file_id"], "md_file_1")
+            self.assertEqual(len(uploads), 1)
+            self.assertEqual(uploads[0][0], "POST")
+            self.assertIn("multipart/related", uploads[0][2])
+
+            # Test updating existing Drive Markdown file via PATCH
+            patch_calls: list = []
+
+            def fake_find_existing(url: str, access_token: str, method: str = "GET", body=None, timeout: int = 25):
+                return {"files": [{"id": "existing_md_99", "name": "TARKOIDE_Estado_IA.md"}]}
+
+            def fake_patch(url: str, access_token: str, method: str, content_type: str, raw_bytes: bytes, timeout: int = 30):
+                patch_calls.append((method, url, content_type, raw_bytes))
+                return {"id": "existing_md_99", "name": "TARKOIDE_Estado_IA.md"}
+
+            upd = upload_or_update_drive_markdown(
+                "fake-token",
+                "# TARKOIDE updated",
+                api_fn=fake_find_existing,
+                upload_fn=fake_patch,
+            )
+            self.assertFalse(upd["created"])
+            self.assertEqual(upd["file_id"], "existing_md_99")
+            self.assertEqual(patch_calls[0][0], "PATCH")
+            self.assertIn("existing_md_99", patch_calls[0][1])
+
+            # Offline cache must load cleanly without TarkoideSync!
+            cached = load_cloud_cache_snapshot(cloud_cache_file_path(app_dir))
+            self.assertIsNotNone(cached)
+            self.assertEqual(cached.total_events, 2)
+
+            # Direct OCR reconciliation to Google Sheets API v4 (clean PC with zero TarkoideSync!)
+            q3 = "c" * 24
+            ocr_res = apply_ocr_reconciliation_directly_to_sheets(
+                access_token="fake-token",
+                spreadsheet_id="sheet123",
+                mode="Regular",
+                updates=[
+                    {"quest_id": q1, "target_status": "Aceptada"},  # already Aceptada -> skipped!
+                    {"quest_id": q1, "target_status": "Completada"},  # Activa -> Completada -> applied!
+                    {"quest_id": q3, "target_status": "Aceptada"},  # missing -> Aceptada -> applied!
+                ],
+                rich_catalog=self.rich_catalog,
+                app_dir=app_dir,
+                dry_run=False,
+                api_fn=fake_api,
+                upload_fn=fake_upload,
+            )
+            self.assertEqual(ocr_res["backend"], "google_oauth")
+            self.assertEqual(ocr_res["applied_count"], 2)
+            self.assertEqual(ocr_res["skipped_count"], 1)
+            self.assertEqual(ocr_res["total_events_after"], 3)
+            self.assertIsNotNone(ocr_res["drive_markdown"])
+            cached_after_ocr = load_cloud_cache_snapshot(cloud_cache_file_path(app_dir))
+            self.assertIsNotNone(cached_after_ocr)
+            self.assertEqual(cached_after_ocr.total_events, 3)
+
+    def test_tarkov_tracker_v2_parsing_prestige_alert_and_ocr_account_extract(self) -> None:
+        # 1. OCR account extraction from Traders top-right header
+        acc = extract_eft_account_profile(
+            {
+                "images": [
+                    {
+                        "ok": True,
+                        "width": 1919,
+                        "height": 1199,
+                        "lines": [
+                            {"text": "ThomasOscurov (you)", "x": 1410, "y": 80, "width": 180, "height": 20},
+                            {"text": "LVL 26", "x": 1520, "y": 140, "width": 60, "height": 16},
+                        ],
+                    }
+                ]
+            }
+        )
+        self.assertEqual(acc, {"name": "ThomasOscurov", "level": 26})
+
+        # 2. TarkovTracker token persistence + progress parsing + prestige increase alert + diff
+        with tempfile.TemporaryDirectory() as tt_tmp:
+            adir = Path(tt_tmp)
+            save_tracker_token("tt_secret_demo", host="tarkovtracker.org", permissions=["GP", "WP"], game_mode="pvp", app_dir=adir)
+            loaded = load_tracker_token(app_dir=adir)
+            self.assertEqual(
+                loaded,
+                {"token": "tt_secret_demo", "host": "tarkovtracker.org", "permissions": ["GP", "WP"], "game_mode": "pvp"},
+            )
+
+            q1 = "a" * 24
+            q2 = "b" * 24
+            q3 = "c" * 24
+
+            def fake_tt(endpoint: str, token: str, host: str, method: str = "GET", body=None):
+                if endpoint == "token":
+                    return {"success": True, "permissions": ["GP", "WP"], "gameMode": "pvp", "note": "TARKOVPVPPermanente"}
+                if endpoint == "progress":
+                    return {
+                        "success": True,
+                        "data": {
+                            "displayName": "ThomasOscurov",
+                            "playerLevel": 28,
+                            "prestige": 1,
+                            "pmcFaction": "USEC",
+                            "tasksProgress": [
+                                {"id": q1, "complete": True},
+                                {"id": q2, "complete": True},
+                                {"id": q3, "complete": False, "failed": True},
+                            ],
+                        },
+                    }
+                return {"success": True, "echo": body}
+
+            prog = fetch_tracker_account_and_progress("tt_secret_demo", api_fn=fake_tt)
+            self.assertEqual(prog["display_name"], "ThomasOscurov")
+            self.assertEqual(prog["player_level"], 28)
+            self.assertEqual(prog["prestige"], 1)
+            self.assertTrue(prog["can_write"])
+            self.assertEqual(prog["mapped_tarkoide_mode"], "Regular")
+            self.assertEqual(prog["completed_count"], 2)
+
+            p_alert = detect_prestige_change(local_prestige=0, remote_prestige=prog["prestige"])
+            self.assertTrue(p_alert["prestige_increased"])
+            self.assertEqual(p_alert["new_prestige"], 1)
+
+            # Level drop 55 -> 1 also triggers possible wipe/prestige alert
+            l_alert = detect_prestige_change(local_prestige=0, remote_prestige=0, local_level=55, remote_level=1)
+            self.assertTrue(l_alert["prestige_increased"])
+            self.assertEqual(l_alert["reason"], "level_reset")
+
+            # Bidirectional push plan: TARKOIDE -> TarkovTracker (excludes operational IDs not in catalog & never downgrades completed)
+            q4 = "d" * 24
+            q_daily = "9" * 24
+            plan = compute_push_plan_to_tracker(
+                tarkoide_quests=[
+                    {"quest_id": q1, "name": "AlreadyDone", "trader": "Prapor", "status": "Activa"},  # must NOT downgrade completed!
+                    {"quest_id": q4, "name": "A Helping Hand", "trader": "Mechanic", "status": "Completada"},  # must push!
+                    {"quest_id": q_daily, "name": "Daily", "trader": "Fence", "status": "Completada"},  # not in catalog -> skipped!
+                ],
+                tracker_progress=prog,
+                valid_catalog_ids={q1, q2, q3, q4},
+            )
+            self.assertEqual(len(plan), 1)
+            self.assertEqual(plan[0]["id"], q4)
+            self.assertEqual(plan[0]["state"], "completed")
+
+            pushed = push_tasks_to_tracker("tt_secret_demo", plan, api_fn=fake_tt)
+            self.assertEqual(pushed["pushed_count"], 1)
+            lvl_res = push_level_to_tracker("tt_secret_demo", 26, api_fn=fake_tt)
+            self.assertEqual(lvl_res["level"], 26)
+
+            diffs = compare_tracker_with_current_progress(
+                prog,
+                current_quests=[
+                    {"quest_id": q1, "status": "Completada"},
+                    {"quest_id": q2, "status": "Activa"},
+                ],
+                catalog={q2: {"name": "Delivery From the Past", "trader": {"name": "Prapor"}}},
+            )
+            self.assertEqual(len(diffs), 1)
+            self.assertEqual(diffs[0]["quest_id"], q2)
+            self.assertEqual(diffs[0]["kind"], "conflict")
+            self.assertEqual(diffs[0]["target_status"], "Completada")
+
+            clear_tracker_token(app_dir=adir)
+            self.assertIsNone(load_tracker_token(app_dir=adir))
+
+    def test_prioritize_quests_goals_containers_meta_ammo_and_trader_ll(self) -> None:
+        q_act_1 = "a" * 24  # Active in self.snapshot PvpSeason
+        q_act_2 = "b" * 24  # Active in self.snapshot PvpSeason
+        q_fut_eps = "f" * 24
+        q_fut_m80 = "9" * 24
+        rich = {
+            q_act_1: {
+                "id": q_act_1,
+                "name": "The Punisher - Part 1",
+                "trader": {"name": "Prapor"},
+                "traderLevel": 2,
+                "map": {"name": "Customs"},
+                "kappaRequired": False,
+                "taskRequirements": [],
+                "craftUnlocks": [{"id": "x1", "name": "5.45x39mm BP gs", "level": 3, "count": 60}],
+            },
+            q_fut_eps: {
+                "id": q_fut_eps,
+                "name": "The Punisher - Part 6",
+                "trader": {"name": "Prapor"},
+                "traderLevel": 3,
+                "map": {"name": "Any"},
+                "kappaRequired": True,
+                "taskRequirements": [{"task_id": q_act_1, "status": ["complete"]}],
+                "rewardItems": [{"id": "eps", "name": "Secure container Epsilon", "count": 1}],
+            },
+            q_act_2: {
+                "id": q_act_2,
+                "name": "Wet Job - Part 1",
+                "trader": {"name": "Peacekeeper"},
+                "traderLevel": 3,
+                "map": {"name": "Shoreline"},
+                "kappaRequired": False,
+                "taskRequirements": [],
+            },
+            q_fut_m80: {
+                "id": q_fut_m80,
+                "name": "The Cleaner",
+                "trader": {"name": "Peacekeeper"},
+                "traderLevel": 4,
+                "map": {"name": "Shoreline"},
+                "taskRequirements": [{"task_id": q_act_2, "status": ["complete"]}],
+                "offerUnlocks": [{"id": "m80", "name": "7.62x51mm M80", "level": 4, "trader": "Peacekeeper"}],
+            },
+        }
+        c = TarkoideConsolidator(self.snapshot, rich_catalog=rich)
+
+        # Containers goal must find q_act_1 leading to Epsilon (+1 step) with trader_level=2
+        res_c = c.prioritize_quests("PvpSeason", goal="containers", limit=10)
+        self.assertEqual(len(res_c["prioritized"]), 1)
+        self.assertEqual(res_c["prioritized"][0]["name"], "The Punisher - Part 1")
+        self.assertEqual(res_c["prioritized"][0]["trader_level"], 2)
+        self.assertIn("Epsilon", res_c["prioritized"][0]["goal_badge"])
+        self.assertEqual(res_c["prioritized"][0]["goal_steps"], 1)
+
+        # Meta ammo goal must find q_act_1 (direct Craft 5.45 PP, steps=0) ahead of q_act_2 (-> M80, steps=1)
+        res_a = c.prioritize_quests("PvpSeason", goal="meta_ammo", limit=10)
+        self.assertEqual(len(res_a["prioritized"]), 2)
+        self.assertEqual(res_a["prioritized"][0]["name"], "The Punisher - Part 1")
+        self.assertEqual(res_a["prioritized"][0]["goal_steps"], 0)
+        self.assertEqual(res_a["prioritized"][1]["name"], "Wet Job - Part 1")
+        self.assertEqual(res_a["prioritized"][1]["trader_level"], 3)
+        self.assertIn("M80", res_a["prioritized"][1]["goal_badge"])
+
+        # Scope="all" shows future target quests directly + quest_unlock_route traces exact prereqs
+        res_all_ammo = c.prioritize_quests("PvpSeason", goal="meta_ammo", scope="all", limit=20)
+        names_all = {x["name"] for x in res_all_ammo["prioritized"]}
+        self.assertEqual(names_all, {"The Punisher - Part 1", "The Cleaner"})
+        self.assertNotIn("traders", {g["id"] for g in res_all_ammo["available_goals"]})
+
+        # Scope="completed" returns only completed catalog quests
+        res_done = c.prioritize_quests("PvpSeason", goal="all", scope="completed", limit=20)
+        self.assertTrue(all(x["status"] == "Completada" for x in res_done["prioritized"]))
+
+        route = c.quest_unlock_route(q_fut_m80, mode="PvpSeason")
+        self.assertEqual([s["name"] for s in route["steps"]], ["Wet Job - Part 1", "The Cleaner"])
+        self.assertEqual(route["steps"][0]["status"], "Activa")
+        self.assertEqual(route["steps"][1]["status"], "Futura")
+        self.assertEqual(route["remaining_steps"], 2)
+        self.assertTrue(route["has_prereqs"])
+
+        # Quest with NO prerequisites still reports downstream unlocks & direct rewards (e.g. Shooter Born in Heaven)
+        route_root = c.quest_unlock_route(q_act_1, mode="PvpSeason")
+        self.assertFalse(route_root["has_prereqs"])
+        self.assertEqual(route_root["downstream_count"], 1)
+        self.assertEqual(route_root["downstream_steps"][0]["name"], "The Punisher - Part 6")
+        self.assertTrue(any("5.45x39mm BP gs" in rw for rw in route_root["direct_rewards"]))
+
+    def test_eft_global_var_ll_propagation_and_unlock_conditions(self) -> None:
+        # Verify official EFT 1.0 globalVariable LL mapping includes Peacekeeper LL4 (Special Equipment / The Guide)
+        self.assertEqual(len(EFT_GLOBAL_VAR_LL), 27)
+        self.assertEqual(EFT_GLOBAL_VAR_LL["6a5ba4c57cbb93b629051591"], ("Peacekeeper", 4))
+
+        q_pk_1 = "1" * 24
+        q_pk_2 = "2" * 24
+        q_sk_cross = "3" * 24
+        q_spec = "4" * 24
+        rich = {
+            q_pk_1: {
+                "id": q_pk_1,
+                "name": "Wet Job - Part 3",
+                "trader": {"id": "pk", "name": "Peacekeeper"},
+                "traderLevel": 3,
+                "minPlayerLevel": 19,
+                "taskRequirements": [],
+            },
+            q_pk_2: {
+                "id": q_pk_2,
+                "name": "Wet Job - Part 4",
+                "trader": {"id": "pk", "name": "Peacekeeper"},
+                "traderLevel": 1,  # omitted in raw EFT data -> must inherit Peacekeeper LL3!
+                "minPlayerLevel": 19,
+                "taskRequirements": [{"task_id": q_pk_1, "status": ["complete"]}],
+            },
+            q_sk_cross: {
+                "id": q_sk_cross,
+                "name": "Cross Trader Quest",
+                "trader": {"id": "sk", "name": "Skier"},
+                "traderLevel": 1,  # must NOT inherit Peacekeeper LL3 from another trader!
+                "taskRequirements": [{"task_id": q_pk_1, "status": ["complete"]}],
+            },
+            q_spec: {
+                "id": q_spec,
+                "name": "Special Equipment",
+                "trader": {"id": "pk", "name": "Peacekeeper"},
+                "traderLevel": 4,
+                "minPlayerLevel": 0,
+                "extraRequirements": ["Completar 3 misiones LL4 de Peacekeeper"],
+                "taskRequirements": [],
+            },
+        }
+        propagate_same_trader_ll(rich)
+        self.assertEqual(rich[q_pk_2]["traderLevel"], 3)
+        self.assertEqual(rich[q_sk_cross]["traderLevel"], 1)
+
+        c = TarkoideConsolidator(self.snapshot, rich_catalog=rich)
+        rt_spec = c.quest_unlock_route(q_spec, mode="PvpSeason")
+        self.assertEqual(rt_spec["trader_level"], 4)
+        self.assertEqual(
+            rt_spec["unlock_conditions"],
+            ["Peacekeeper LL4", "Completar 3 misiones LL4 de Peacekeeper"],
+        )
+
+        rt_wj4 = c.quest_unlock_route(q_pk_2, mode="PvpSeason")
+        self.assertEqual(rt_wj4["trader_level"], 3)
+        self.assertEqual(rt_wj4["unlock_conditions"], ["Peacekeeper LL3", "Nivel PMC ≥ 19"])
+
+        # Armor & plates, helmets, injectors & weapons goals match cleanly
+        rich[q_spec]["offerUnlocks"] = [
+            {"id": "p1", "name": "Cult Locust ballistic plate", "level": 4, "trader": "Peacekeeper"},
+            {"id": "h1", "name": "Altyn assault helmet (Olive Drab)", "level": 4, "trader": "Ragman"},
+            {"id": "w1", "name": "SIG MCX-SPEAR 6.8x51 assault rifle Default", "level": 4, "trader": "Lightkeeper"},
+        ]
+        rich[q_spec]["craftUnlocks"] = [
+            {"id": "i1", "name": "M.U.L.E. stimulant injector", "level": 3, "count": 1},
+        ]
+        for gid, expected in (
+            ("armor_plates", "Cult Locust (T5)"),
+            ("helmets", "Altyn (T5)"),
+            ("injectors", "M.U.L.E. (Craft)"),
+            ("weapons", "SIG MCX-SPEAR 6.8"),
+        ):
+            res_g = c.prioritize_quests("PvpSeason", goal=gid, scope="all", limit=20)
+            self.assertEqual([x["name"] for x in res_g["prioritized"]], ["Special Equipment"])
+            self.assertIn(expected, res_g["prioritized"][0]["goal_badge"])
+
+    def test_multi_pc_shared_pc_account_guard_portable_mode_and_cloud_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            troot = Path(tmp)
+
+            # 1. Portable mode detection via portable.flag / TarkoideData
+            anchor = troot / "PortableApp"
+            anchor.mkdir()
+            self.assertFalse(is_portable_mode(anchor))
+            (anchor / "portable.flag").write_text("1", encoding="utf-8")
+            self.assertTrue(is_portable_mode(anchor))
+            self.assertEqual(default_app_data_dir(anchor), anchor / "TarkoideData")
+
+            # 2. Shared PC logs with 2 DISTINCT EFT accounts (Account 111 & Account 222)
+            logs_dir = troot / "Logs"
+            s1 = logs_dir / "log_2026.12.10_10-00-00_1.0.0.1"
+            s2 = logs_dir / "log_2026.12.11_15-00-00_1.0.0.1"
+            s1.mkdir(parents=True)
+            s2.mkdir(parents=True)
+
+            q1 = "a" * 24
+            q2 = "b" * 24
+            fp_a_reg = compute_huella("Regular", "PlayerA", "111")
+            fp_a_szn = compute_huella("PvpSeason", "PlayerA", "111")
+            fp_b_reg = compute_huella("Regular", "FriendB", "222")
+
+            (s1 / "2026.12.10_10-00-00 application_000.log").write_text(
+                "\n".join(
+                    [
+                        "2026-12-10 10:00:00.000|Info|application|Session mode: Regular",
+                        "2026-12-10 10:00:05.000|Info|application|ProfileId: PlayerA AccountId: 111",
+                        "2026-12-10 11:00:00.000|Info|application|Session mode: PvpSeason",
+                        "2026-12-10 11:00:05.000|Info|application|ProfileId: PlayerA AccountId: 111",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            (s1 / "2026.12.10_10-00-00 push-notifications_000.log").write_text(
+                f'2026-12-10 10:15:00.000|Info|push-notifications|Got notification | ChatMessageReceived {{"message":{{"type":12,"templateId":"{q1}"}}}}\n',
+                encoding="utf-8",
+            )
+
+            (s2 / "2026.12.11_15-00-00 application_000.log").write_text(
+                "\n".join(
+                    [
+                        "2026-12-11 15:00:00.000|Info|application|Session mode: Regular",
+                        "2026-12-11 15:00:05.000|Info|application|ProfileId: FriendB AccountId: 222",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            (s2 / "2026.12.11_15-00-00 push-notifications_000.log").write_text(
+                f'2026-12-11 15:10:00.000|Info|push-notifications|Got notification | ChatMessageReceived {{"message":{{"type":12,"templateId":"{q2}"}}}}\n',
+                encoding="utf-8",
+            )
+
+            disc = scan_eft_logs(logs_dir, allowed_profiles=None)
+            self.assertEqual(len(disc.accounts_summary), 2)
+
+            # 3. Brand-new empty Sheet on shared PC -> MUST fail closed (`selection_required`, 0 events appended!)
+            sheet_rows: list = []
+            perfil_rows: list = []
+
+            def fake_api(url: str, access_token: str = "", method: str = "GET", body=None):
+                u = urllib.parse.unquote(url)
+                if "fields=sheets.properties.title" in u:
+                    return {"sheets": [{"properties": {"title": t}} for t in ("T2_Eventos", "T2_VistaIA", "T2_Perfil")]}
+                if "T2_Eventos!A2:J" in u and method == "GET":
+                    return {"values": list(sheet_rows)}
+                if "T2_Eventos!A1:append" in u and method == "POST":
+                    sheet_rows.extend((body or {}).get("values") or [])
+                    return {"updates": {"updatedRows": len((body or {}).get("values") or [])}}
+                if "T2_VistaIA" in u:
+                    return {"updatedRows": 1}
+                if "T2_Perfil!A1:C5" in u and method == "PUT":
+                    perfil_rows.clear()
+                    perfil_rows.extend((body or {}).get("values") or [])
+                    return {"updatedRows": len(perfil_rows)}
+                if "T2_Perfil!A2:C20" in u and method == "GET":
+                    return {"values": perfil_rows[1:] if len(perfil_rows) > 1 else []}
+                return {"files": []}
+
+            def fake_upload(url, access_token, method, content_type, body_bytes):
+                return {"id": "md1", "name": "TARKOIDE_Estado_IA.md"}
+
+            res_paused = sync_local_logs_directly_to_sheets(
+                access_token="tok",
+                spreadsheet_id="sheet_shared",
+                logs_root=logs_dir,
+                app_dir=troot / "app1",
+                api_fn=fake_api,
+                upload_fn=fake_upload,
+            )
+            self.assertTrue(res_paused["account_guard"]["needs_selection"])
+            self.assertEqual(res_paused["account_guard"]["status"], "selection_required")
+            self.assertEqual(res_paused["events_appended"], 0)
+            self.assertEqual(res_paused["account_guard"]["blocked_events_count"], 2)
+            self.assertEqual(len(sheet_rows), 0)
+
+            # 4. After user authorizes ONLY Account A -> imports Account A and keeps FriendB blocked!
+            res_auth = sync_local_logs_directly_to_sheets(
+                access_token="tok",
+                spreadsheet_id="sheet_shared",
+                logs_root=logs_dir,
+                app_dir=troot / "app1",
+                api_fn=fake_api,
+                upload_fn=fake_upload,
+                trusted_profiles={fp_a_reg: "Regular", fp_a_szn: "PvpSeason"},
+            )
+            self.assertFalse(res_auth["account_guard"]["needs_selection"])
+            self.assertEqual(res_auth["account_guard"]["status"], "foreign_detected")
+            self.assertEqual(res_auth["events_appended"], 1)
+            self.assertEqual(res_auth["account_guard"]["blocked_events_count"], 1)
+            self.assertEqual(sheet_rows[0][1], fp_a_reg)
+            self.assertEqual(sheet_rows[0][3], q1)
+
+            # 5. Ignoring FriendB silences the unacknowledged count while STILL blocking FriendB!
+            guard_ign = evaluate_profile_guard(
+                local_accounts=disc.accounts_summary,
+                cloud_profiles={fp_a_reg: "Regular"},
+                ignored_profiles=[fp_b_reg],
+            )
+            self.assertEqual(guard_ign["unacknowledged_foreign_count"], 0)
+            self.assertNotIn(fp_b_reg, guard_ign["effective_allowed_profiles"])
+            # Same-account sibling mode (PvpSeason of PlayerA) is auto-allowed!
+            self.assertIn(fp_a_szn, guard_ign["effective_allowed_profiles"])
+
+            # 6. Portable PMC Profile cloud round-trip (T2_Perfil)
+            write_account_profile_to_sheet(
+                access_token="tok",
+                spreadsheet_id="sheet_shared",
+                name="ThomasOscurov",
+                level=26,
+                prestige=0,
+                faction="BEAR",
+                api_fn=fake_api,
+            )
+            restored = read_account_profile_from_sheet(
+                access_token="tok",
+                spreadsheet_id="sheet_shared",
+                api_fn=fake_api,
+            )
+            self.assertEqual(restored["name"], "ThomasOscurov")
+            self.assertEqual(restored["level"], 26)
+            self.assertEqual(restored["faction"], "BEAR")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,23 @@
+{
+  "_nota": "Dos formas universales de conectar TARKOIDE con CUALQUIER IA compatible con MCP (Antigravity ~/.gemini/config/mcp_config.json, Claude Desktop, Cursor, Windsurf, Cline, ChatGPT MCP o bridges Ollama/Open WebUI).",
+  "opcion_1_stdio_recomendada": {
+    "mcpServers": {
+      "tarkoide": {
+        "command": "python",
+        "args": ["-m", "tarkoide_ai.mcp_server"],
+        "env": {
+          "PYTHONPATH": "C:\\Proyectos\\Tarkoide",
+          "PYTHONUTF8": "1"
+        }
+      }
+    }
+  },
+  "opcion_2_streamable_http_con_gateway_local": {
+    "_prerequisito": "Ejecutar primero: powershell.exe -File C:\\Proyectos\\Tarkoide\\scripts\\start-ai-server.ps1",
+    "mcpServers": {
+      "tarkoide-http": {
+        "url": "http://127.0.0.1:8742/mcp"
+      }
+    }
+  }
+}

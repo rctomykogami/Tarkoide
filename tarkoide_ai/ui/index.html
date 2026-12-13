@@ -1,0 +1,1916 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TARKOIDE v1.0.0-beta.2.0 — Asistente de Escape from Tarkov</title>
+  <style>
+    :root {
+      --bg: #111312;
+      --bg-panel: #191c1a;
+      --bg-card: #202421;
+      --border: #2f3530;
+      --border-hi: #4a5146;
+      --text: #e6e2d8;
+      --muted: #98968b;
+      --sand: #c7b487;
+      --green: #7fb66b;
+      --amber: #e2a24a;
+      --red: #d96b59;
+      --radius: 8px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      font-size: 14px;
+      line-height: 1.45;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 14px 22px;
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .brand { display: flex; align-items: baseline; gap: 10px; }
+    .brand h1 {
+      margin: 0;
+      font-size: 19px;
+      letter-spacing: 2px;
+      color: var(--sand);
+      font-weight: 700;
+    }
+    .brand span {
+      font-size: 11px;
+      color: var(--muted);
+      border: 1px solid var(--border-hi);
+      padding: 2px 7px;
+      border-radius: 99px;
+      letter-spacing: 0.6px;
+    }
+    .controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    select, input, button {
+      font-family: inherit;
+      font-size: 13px;
+      border-radius: 6px;
+      border: 1px solid var(--border-hi);
+      background: var(--bg-card);
+      color: var(--text);
+      padding: 7px 11px;
+    }
+    button { cursor: pointer; font-weight: 600; transition: 0.15s ease; }
+    button:hover { border-color: var(--sand); color: var(--sand); }
+    button.primary {
+      background: #2b3828;
+      border-color: var(--green);
+      color: #d9f2cf;
+    }
+    button.primary:hover { background: #364932; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 99px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+    .dot.ok { background: var(--green); }
+    .dot.warn { background: var(--amber); }
+    nav {
+      display: flex;
+      gap: 4px;
+      padding: 0 22px;
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border);
+      overflow-x: auto;
+    }
+    nav button {
+      background: transparent;
+      border: none;
+      border-bottom: 2px solid transparent;
+      border-radius: 0;
+      padding: 11px 14px;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    nav button.active { color: var(--sand); border-bottom-color: var(--sand); }
+    main { max-width: 1240px; margin: 0 auto; padding: 20px 22px 48px; }
+    .tab { display: none; }
+    .tab.active { display: block; }
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+    }
+    .kpi-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.7px; }
+    .kpi-val { font-size: 28px; font-weight: 700; color: var(--sand); margin-top: 4px; }
+    .kpi-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+    h2 { margin: 0 0 12px; font-size: 15px; color: var(--sand); letter-spacing: 0.5px; }
+    h3 { margin: 0 0 8px; font-size: 14px; color: var(--text); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; }
+    tr:hover td { background: rgba(199, 180, 135, 0.04); }
+    .tag {
+      display: inline-block;
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 4px;
+      background: #272c28;
+      border: 1px solid var(--border-hi);
+      color: var(--text);
+    }
+    .tag.kappa { border-color: var(--sand); color: var(--sand); }
+    .tag.ok { border-color: var(--green); color: var(--green); }
+    .tag.warn { border-color: var(--amber); color: var(--amber); }
+    .map-block {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px 14px;
+      margin-bottom: 10px;
+    }
+    .map-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+    .quest-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin: 3px 6px 3px 0;
+      padding: 4px 8px;
+      border-radius: 5px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      font-size: 12px;
+    }
+    a { color: var(--sand); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    pre {
+      background: #0d0f0e;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 12px;
+      overflow-x: auto;
+      font-size: 12px;
+      color: #d2dacb;
+    }
+    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+    .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; flex: 1; min-width: 240px; }
+    .field label { font-size: 12px; color: var(--muted); }
+    .toast {
+      position: fixed;
+      bottom: 18px;
+      right: 18px;
+      background: #222d22;
+      border: 1px solid var(--green);
+      color: #e6f5df;
+      padding: 10px 14px;
+      border-radius: 6px;
+      display: none;
+      z-index: 99;
+    }
+    .loading-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(11, 13, 15, 0.76);
+      backdrop-filter: blur(3px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 9999;
+      user-select: none;
+    }
+    .loading-overlay.open { display: flex; }
+    .loading-box {
+      background: var(--bg-panel);
+      border: 1px solid var(--border-hi);
+      border-radius: 12px;
+      padding: 24px 32px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+      min-width: 260px;
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+      text-align: center;
+    }
+    .spinner {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      border: 3px solid rgba(212, 195, 160, 0.18);
+      border-top-color: var(--sand);
+      animation: tarkoide-spin 0.8s linear infinite;
+    }
+    @keyframes tarkoide-spin { to { transform: rotate(360deg); } }
+    .loading-text { color: var(--text); font-size: 14px; font-weight: 600; }
+    .loading-sub { color: var(--muted); font-size: 12px; margin-top: -8px; }
+    .account-slot {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border-hi);
+      background: #171a1d;
+      color: var(--text);
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .account-slot:hover { border-color: var(--sand); }
+    .account-prestige {
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: rgba(212,195,160,0.16);
+      color: var(--sand);
+      font-weight: 700;
+      font-size: 11px;
+    }
+    .account-lvl { color: var(--green); font-weight: 600; }
+    .masked-input { -webkit-text-security: disc; }
+    th.sortable {
+      cursor: pointer;
+      user-select: none;
+      white-space: nowrap;
+      transition: color 0.15s;
+    }
+    th.sortable:hover { color: var(--sand); }
+    th.sortable.active-sort { color: var(--sand); }
+    .sort-arrow { font-size: 10px; opacity: 0.7; margin-left: 4px; }
+    .ll-badge {
+      display: inline-block;
+      margin-left: 5px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 700;
+      border: 1px solid var(--border-hi);
+      color: var(--sand);
+      background: rgba(212,195,160,0.08);
+      vertical-align: middle;
+    }
+    .goal-select-th {
+      background: #171a1d;
+      color: var(--sand);
+      border: 1px solid var(--border-hi);
+      border-radius: 5px;
+      padding: 3px 6px;
+      font-size: 11px;
+      font-weight: 600;
+      max-width: 190px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>TARKOIDE</h1>
+      <button type="button" class="account-slot" id="accountSlotBtn" title="Ver o editar nombre, prestigio y nivel de tu cuenta">
+        <b id="accSlotName">Cuenta PMC</b>
+        <span class="account-prestige" id="accSlotPrestige">P0</span>
+        <span class="account-lvl" id="accSlotLevel">Nivel —</span>
+      </button>
+    </div>
+    <div class="controls">
+      <span class="pill" id="syncPill"><span class="dot" id="syncDot"></span><span id="syncText">Sincronizando...</span></span>
+      <select id="modeSelect">
+        <option value="Regular">Regular (Permanente)</option>
+        <option value="PvpSeason">PvpSeason (Seasonal)</option>
+      </select>
+      <button class="primary" id="btnSyncNow">Sincronizar ahora</button>
+    </div>
+  </header>
+
+  <nav id="navTabs">
+    <button class="active" data-tab="resumen">Resumen</button>
+    <button data-tab="raids">Plan de Raids</button>
+    <button data-tab="prioridades">Misiones</button>
+    <button data-tab="items">Ítems FIR</button>
+    <button data-tab="ocr">Escáner OCR</button>
+    <button data-tab="ia">Conectar IA & Google</button>
+    <button data-tab="apps">Vincular Apps</button>
+  </nav>
+
+  <main>
+    <!-- RESUMEN -->
+    <section id="tab-resumen" class="tab active">
+      <div class="card" id="accountGuardBanner" style="display:none; margin-bottom:16px; border-color:var(--sand); background:rgba(212,195,160,0.08);"></div>
+      <div class="card" id="onboardingCard" style="margin-bottom:16px; border-color:var(--border-hi);">
+        <div class="row" style="justify-content:space-between; margin-bottom:8px;">
+          <h2 style="margin:0;">Asistente rápido de vinculación (3 pasos · cero fricción)</h2>
+          <span class="tag" id="onboardingBadge">Verificando...</span>
+        </div>
+        <div class="grid-4" style="margin-bottom:0;" id="onboardingSteps"></div>
+      </div>
+      <div class="grid-4">
+        <div class="card"><div class="kpi-label">Eventos en nube</div><div class="kpi-val" id="kpiTotal">-</div><div class="kpi-sub" id="kpiReceipt">Verificando recibo...</div></div>
+        <div class="card"><div class="kpi-label">Misiones activas</div><div class="kpi-val" id="kpiActive">-</div><div class="kpi-sub" id="kpiModeLabel">-</div></div>
+        <div class="card"><div class="kpi-label">Completadas</div><div class="kpi-val" id="kpiDone">-</div><div class="kpi-sub" id="kpiObserved">-</div></div>
+        <div class="card"><div class="kpi-label">Pendientes en esta PC</div><div class="kpi-val" id="kpiUnsynced">-</div><div class="kpi-sub" id="kpiHost">-</div></div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <h2>Estado Multi-PC</h2>
+          <div id="multiPcDetails" style="font-size:13px; color:var(--muted);">Cargando estado local...</div>
+        </div>
+        <div class="card">
+          <h2>Actividad reciente (últimos 30 días)</h2>
+          <div id="recentList" style="font-size:13px; color:var(--muted);">Cargando actividad...</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PLAN DE RAIDS -->
+    <section id="tab-raids" class="tab">
+      <div class="card">
+        <div class="row" style="justify-content:space-between;">
+          <h2 style="margin:0;">Misiones activas agrupadas por mapa</h2>
+          <input id="raidMapFilter" placeholder="Filtrar mapa (ej. Customs, Woods)..." />
+        </div>
+        <div id="raidContainer">Cargando plan de raids...</div>
+      </div>
+    </section>
+
+    <!-- MISIONES -->
+    <section id="tab-prioridades" class="tab">
+      <div class="card">
+        <div class="row" style="justify-content:space-between; margin-bottom:8px;">
+          <div>
+            <h2 style="margin:0;">Misiones y rutas de desbloqueo</h2>
+            <p style="color:var(--muted); margin:4px 0 0; font-size:12px;">
+              Alterná entre <b>Misiones activas</b>, <b>Completadas</b> y <b>Todas las misiones</b>. Elegí un objetivo (<b>Municiones</b>, <b>Armaduras y placas</b>, <b>Contenedores</b>, etc.) y tocá <b>Ver ruta</b> en cualquier misión para ver sus requisitos y prerequisitos.
+            </p>
+          </div>
+          <div class="row" style="margin:0;">
+            <select id="prioScopeSelect" title="Elegir entre misiones activas, completadas o catálogo completo">
+              <option value="active">Misiones activas</option>
+              <option value="completed">Misiones completadas</option>
+              <option value="all">Todas las misiones</option>
+            </select>
+            <input id="prioSearchInput" autocomplete="off" placeholder="Buscar misión, bala, trader o mapa..." style="min-width:210px;" />
+            <span class="tag" id="prioCountBadge">-</span>
+          </div>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th class="sortable" data-sort="name">Misión <span class="sort-arrow" id="sortArrow-name">↕</span></th>
+              <th class="sortable" data-sort="trader">Comerciante <span class="sort-arrow" id="sortArrow-trader">↕</span></th>
+              <th class="sortable" data-sort="map">Mapa <span class="sort-arrow" id="sortArrow-map">↕</span></th>
+              <th class="sortable active-sort" data-sort="chain" title="Cantidad de misiones futuras que dependen en cadena de completar esta misión">Desbloquea (cadena) <span class="sort-arrow" id="sortArrow-chain">▼</span></th>
+              <th>
+                <select id="prioGoalSelect" class="goal-select-th" title="Filtrar y priorizar por objetivo clave">
+                  <option value="all">Objetivo: Todas</option>
+                  <option value="kappa">Kappa</option>
+                  <option value="containers">Contenedores</option>
+                  <option value="meta_ammo">Municiones</option>
+                  <option value="armor_plates">Armaduras y placas</option>
+                  <option value="helmets">Cascos y visores</option>
+                  <option value="injectors">Inyectores</option>
+                  <option value="weapons">Armas</option>
+                  <option value="gear_crafts">Equipo y crafts</option>
+                </select>
+              </th>
+              <th>Ruta / Wiki</th>
+            </tr>
+          </thead>
+          <tbody id="prioTable"><tr><td colspan="7">Cargando...</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ITEMS FIR -->
+    <section id="tab-items" class="tab">
+      <div class="grid-2">
+        <div class="card">
+          <h2>Ítems específicos Found in Raid a conservar</h2>
+          <table>
+            <thead><tr><th>Objeto</th><th>Cant.</th><th>Misiones activas</th></tr></thead>
+            <tbody id="itemsTable"><tr><td colspan="3">Cargando...</td></tr></tbody>
+          </table>
+        </div>
+        <div class="card">
+          <h2>Objetivos multi-opción / equipamiento</h2>
+          <div id="choiceContainer" style="font-size:13px; color:var(--muted);">Cargando...</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ESCANER OCR -->
+    <section id="tab-ocr" class="tab">
+      <div class="card">
+        <h2>Escáner OCR local gratuito (Windows.Media.Ocr) — Detección visual de Tarkov</h2>
+        <p style="color:var(--muted); margin-top:0; font-size:13px;">
+          Elegí <b>1 captura puntual</b> o una <b>carpeta</b> con capturas de <b>Traders → Tasks</b> o <b>Character → Tasks</b> de Escape from Tarkov.
+          TARKOIDE analiza <b>solo</b> esa ruta, ignora capturas que no sean del juego y detecta automáticamente por color y estado qué misiones tenés
+          <b>Aceptadas</b>, <b>Completadas</b>, <b>No aceptadas</b> o <b>Bloqueadas</b> (100 % offline).
+        </p>
+        <div class="row">
+          <input id="ocrPathInput" style="flex:1; min-width:260px;" placeholder="Ej: C:\Users\tomyr\Pictures\Screenshots\Tarkov o 1 archivo .png" />
+          <button id="btnPickOcrFile">Elegir captura</button>
+          <button id="btnPickOcrFolder">Elegir carpeta</button>
+          <button class="primary" id="btnRunOcr">Escanear con OCR local</button>
+        </div>
+        <div id="ocrOutput"></div>
+      </div>
+    </section>
+
+    <!-- CONECTAR IA & GOOGLE -->
+    <section id="tab-ia" class="tab">
+      <div class="grid-2">
+        <div class="card">
+          <h2>Usar TARKOIDE con tu IA</h2>
+          <p style="color:var(--muted); margin-top:0;">
+            Tocá <b>Conectar</b> en la IA que uses para que pueda leer tus misiones y armarte rutas de raid automáticamente:
+          </p>
+          <div id="aiClientsList" style="margin-bottom:14px;">Cargando apps de IA detectadas...</div>
+
+          <h3>¿Usás ChatGPT, Claude, Gemini o DeepSeek (web o celular)?</h3>
+          <p style="color:var(--muted); margin-top:0; font-size:12px;">
+            TARKOIDE mantiene actualizado <code>TARKOIDE_Estado_IA.md</code> en tu Google Drive (y la pestaña <code>T2_VistaIA</code> en Google Sheets) para consultarlo desde el celular o la web. En PC también podés copiar todo con un clic y pegarlo con <code>Ctrl+V</code> en cualquier chat.
+          </p>
+          <div class="row">
+            <button class="primary" id="btnCopyForAnyAI2">Copiar progreso para pegar en cualquier IA</button>
+            <a class="tag ok" href="/api/brief.md" target="_blank">Abrir resumen (.md)</a>
+            <a class="tag" href="/api/vista-ia.csv" target="_blank">Descargar tabla (.csv)</a>
+          </div>
+
+          <details style="margin-top:14px; border-top:1px solid var(--border); padding-top:10px;">
+            <summary style="cursor:pointer; color:var(--muted); font-size:12px;">Opciones avanzadas para otras IAs (MCP / API local)</summary>
+            <div class="row" style="margin-top:10px;">
+              <button id="btnCopyMcpStdio">Copiar config MCP</button>
+              <button id="btnCopyMcpHttp">Copiar URL MCP local</button>
+              <a class="tag" href="/openapi.json" target="_blank">Ver OpenAPI</a>
+            </div>
+            <pre id="mcpSnippet"></pre>
+          </details>
+        </div>
+
+        <div class="card">
+          <h2>Tu nube de Google y Windows</h2>
+          <div class="map-block" id="cloudSimpleSummary" style="font-size:13px;">
+            Verificando conexión con Google...
+          </div>
+          <div class="row" style="margin-top:12px;">
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+              <input type="checkbox" id="chkStartup" /> Abrir TARKOIDE automáticamente al prender Windows (en la bandeja)
+            </label>
+          </div>
+          <div class="field" style="margin-top:10px;">
+            <label>Carpeta de logs de Tarkov (dejar vacío para detectar sola)</label>
+            <input id="cfgLogsDir" autocomplete="off" spellcheck="false" placeholder="Autodetectado automáticamente" />
+          </div>
+          <div class="row">
+            <button class="primary" id="btnSaveCfg">Guardar cambios</button>
+          </div>
+          <div id="cfgStatus" style="font-size:12px; color:var(--muted); margin-bottom:10px;"></div>
+
+          <details style="margin-top:10px; border-top:1px solid var(--border); padding-top:10px;">
+            <summary style="cursor:pointer; color:var(--sand); font-size:13px; font-weight:600;">Configuración paso a paso: conectar Google directo (sin Drive Desktop ni Apps Script)</summary>
+            <p style="color:var(--muted); font-size:12px; margin:8px 0 10px;">
+              Con estos 3 pasos TARKOIDE crea sola tu planilla en Google Sheets, sube tus misiones y actualiza <code>TARKOIDE_Estado_IA.md</code> en tu Drive automáticamente cada vez que la abrís (solo se configura una vez por PC).
+            </p>
+            <div class="map-block">
+              <div class="row" style="justify-content:space-between;margin-bottom:4px;">
+                <b>Paso 1 · Autorizar tu cuenta de Google</b>
+                <span class="tag" id="stepGoogleAuthBadge">Pendiente</span>
+              </div>
+              <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">
+                Abre la página oficial de Google en tu navegador para que <b>elijas qué cuenta de Google vincular</b>. TARKOIDE solo puede ver y crear sus propios archivos, nunca todo tu Drive.
+              </div>
+              <button class="primary" id="btnGoogleLogin">1. Iniciar sesión con Google</button>
+              <div id="devOAuthNotice" style="display:none; margin-top:8px; font-size:11px; color:var(--muted);">
+                <span>Configuración única de desarrollador pendiente:</span>
+                <button id="btnImportOAuthJson" style="margin-left:6px; padding:4px 8px; font-size:11px;">Cargar oauth_client.json</button>
+              </div>
+            </div>
+
+            <div class="map-block">
+              <div class="row" style="justify-content:space-between;margin-bottom:4px;">
+                <b>Paso 2 · Crear o vincular tu planilla "Tarkoide"</b>
+                <span class="tag" id="stepGoogleSheetBadge">Pendiente</span>
+              </div>
+              <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">
+                Busca si ya tenés una planilla de otra PC; si sos nuevo, TARKOIDE la crea automáticamente con todas sus pestañas limpias (<code>T2_Eventos</code>, <code>T2_VistaIA</code>, etc.).
+              </div>
+              <div class="field" style="margin-bottom:8px;">
+                <label>ID de planilla existente (dejar vacío para buscar o crear sola)</label>
+                <input id="cfgSheetId" autocomplete="off" spellcheck="false" placeholder="Opcional" />
+              </div>
+              <button id="btnGoogleSheet">2. Buscar o crear planilla sola</button>
+            </div>
+
+            <div class="map-block">
+              <div class="row" style="justify-content:space-between;margin-bottom:4px;">
+                <b>Paso 3 · Primera sincronización directa</b>
+                <span class="tag" id="stepGoogleSyncBadge">Listo tras Paso 2</span>
+              </div>
+              <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">
+                Sube tus misiones a <code>T2_Eventos</code>, genera <code>T2_VistaIA</code> y sube <code>TARKOIDE_Estado_IA.md</code> a Drive. Luego queda 100% automático al abrir TARKOIDE.
+              </div>
+              <div class="field" style="margin-bottom:8px;">
+                <label>Modo de sincronización activo</label>
+                <select id="cfgBackend">
+                  <option value="tarkoide_sync">Automático con Google Drive instalado (TarkoideSync)</option>
+                  <option value="google_oauth">Conexión directa con Google API (sin Drive Desktop)</option>
+                </select>
+              </div>
+              <div class="row">
+                <button class="primary" id="btnGoogleDirectSync">3. Sincronizar directo ahora</button>
+                <a class="tag ok" id="linkOpenGoogleSheet" href="#" target="_blank" style="display:none; padding:7px 11px;">Abrir planilla en Google Sheets</a>
+              </div>
+              <div id="stepGoogleSyncResult" style="font-size:12px; color:var(--green); margin-top:6px;"></div>
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- VINCULAR APPS -->
+    <section id="tab-apps" class="tab">
+      <div class="grid-2">
+        <div class="card">
+          <div class="row" style="justify-content:space-between; margin-bottom:6px;">
+            <h2 style="margin:0;">TarkovTracker (Opcional)</h2>
+            <span class="tag" id="ttStatusBadge">Opcional · Desconectado</span>
+          </div>
+          <p style="color:var(--muted); margin-top:0; font-size:13px;">
+            TARKOIDE funciona 100 % solo sin depender de apps externas. Si usás <b>TarkovTracker</b>, podés vincularlo en <b>doble sentido</b>: leer tu Nivel y misiones, o <b>enviar tus misiones completadas/activas hacia TarkovTracker</b> automáticamente (usando un token con permiso <i>Update personal progress</i>).
+          </p>
+          <div id="ttSetupBox">
+            <div class="field">
+              <label>Plataforma de TarkovTracker</label>
+              <select id="ttHostSelect">
+                <option value="tarkovtracker.org">tarkovtracker.org (api.tarkovtracker.org · actual)</option>
+                <option value="tarkovtracker.io">tarkovtracker.io (Legacy)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Token API de TarkovTracker (usá un token con permiso <code>Update personal progress</code> si querés sincronizar en doble sentido)</label>
+              <input id="ttTokenInput" type="text" class="masked-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" placeholder="Ej: PVP_89e0..." />
+            </div>
+            <div class="row">
+              <button class="primary" id="btnTtConnect">Conectar y leer progreso</button>
+              <a class="tag" id="linkTtSettings" href="https://tarkovtracker.org/settings#api" target="_blank" style="padding:7px 11px;">Abrir tokens en TarkovTracker</a>
+            </div>
+          </div>
+          <div id="ttConnectedActions" class="row" style="display:none; margin-top:4px;">
+            <button class="primary" id="btnTtRefresh">Actualizar desde TarkovTracker</button>
+            <a class="tag" id="linkTtSettingsConnected" href="https://tarkovtracker.org/settings#api" target="_blank" style="padding:7px 11px;">Ver tokens</a>
+            <button id="btnTtDisconnect">Desconectar</button>
+          </div>
+          <div id="ttAutoPushRow" style="display:none; margin-top:10px;">
+            <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;">
+              <input type="checkbox" id="chkTtAutoPush" /> Sincronizar automáticamente misiones nuevas de TARKOIDE hacia TarkovTracker (opcional)
+            </label>
+          </div>
+          <div id="ttPrestigeAlert" style="display:none; margin-top:10px; padding:10px; border-radius:8px; border:1px solid var(--amber); background:rgba(217,164,65,0.10); font-size:12px;"></div>
+          <div id="ttOutput" style="margin-top:10px;"></div>
+        </div>
+
+        <div class="card">
+          <h2>Tu Cuenta PMC (Nombre, Prestigio y Nivel)</h2>
+          <p style="color:var(--muted); margin-top:0; font-size:13px;">
+            Se muestra en la barra superior de TARKOIDE. Se completa automáticamente cuando escaneás capturas de Traders con <b>OCR</b> o conectás <b>TarkovTracker</b>, y también podés ajustarlo a mano acá:
+          </p>
+          <div class="field">
+            <label>Nombre de cuenta / PMC</label>
+            <input id="accNameInput" placeholder="Ej: ThomasOscurov" />
+          </div>
+          <div class="grid-2" style="margin-bottom:0;">
+            <div class="field">
+              <label>Prestigio</label>
+              <input id="accPrestigeInput" type="number" min="0" max="20" value="0" />
+            </div>
+            <div class="field">
+              <label>Nivel</label>
+              <input id="accLevelInput" type="number" min="0" max="79" value="0" />
+            </div>
+          </div>
+          <div class="field">
+            <label>Facción (opcional)</label>
+            <select id="accFactionInput">
+              <option value="">Sin especificar</option>
+              <option value="USEC">USEC</option>
+              <option value="BEAR">BEAR</option>
+            </select>
+          </div>
+          <div class="row">
+            <button class="primary" id="btnSaveAccount">Guardar cuenta</button>
+          </div>
+          <div style="margin-top:16px; padding-top:14px; border-top:1px solid var(--border);">
+            <div class="row" style="justify-content:space-between; margin-bottom:6px;">
+              <h3 style="margin:0; font-size:14px; color:var(--sand);">Protección Multi-PC y Cuentas EFT</h3>
+              <span class="tag" id="guardStatusBadge">Verificando...</span>
+            </div>
+            <p style="color:var(--muted); margin:0 0 10px; font-size:12px;">
+              TARKOIDE verifica automáticamente la huella de tu cuenta de Escape from Tarkov para <b>nunca mezclar misiones</b> si usás una PC compartida o con logs de otra cuenta de Steam/BSG.
+            </p>
+            <div id="guardSummaryBox" style="font-size:12px; color:var(--muted);">Analizando logs locales...</div>
+            <div id="guardAccountsList" style="margin-top:10px;"></div>
+            <div class="row" style="margin-top:10px; justify-content:space-between;">
+              <span id="portableModeBadge" style="font-size:11px; color:var(--muted);"></span>
+              <button id="btnRefreshGuard">Re-escanear cuentas</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast"></div>
+  <div class="loading-overlay" id="loadingOverlay" aria-busy="true" role="status">
+    <div class="loading-box">
+      <div class="spinner"></div>
+      <div class="loading-text" id="loadingText">Procesando...</div>
+      <div class="loading-sub" id="loadingSub">Aguardá un momento</div>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      mode: 'Regular',
+      summary: null,
+      sync: null,
+      raidPlan: null,
+      prioData: null,
+      prioScope: 'active',
+      prioGoal: 'all',
+      prioSortCol: 'default',
+      prioSortDir: 'asc'
+    };
+
+    function showLoading(title = 'Procesando...', sub = 'Aguardá un momento') {
+      document.getElementById('loadingText').textContent = title;
+      document.getElementById('loadingSub').textContent = sub;
+      document.getElementById('loadingOverlay').classList.add('open');
+    }
+
+    function hideLoading() {
+      document.getElementById('loadingOverlay').classList.remove('open');
+    }
+
+    function toast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.style.display = 'block';
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => { t.style.display = 'none'; }, 3200);
+    }
+
+    async function api(path, opts = {}) {
+      const r = await fetch(path, opts);
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+      return data;
+    }
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    }
+
+    document.querySelectorAll('#navTabs button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#navTabs button').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+      });
+    });
+
+    document.getElementById('modeSelect').addEventListener('change', (e) => {
+      state.mode = e.target.value;
+      refreshModeViews();
+    });
+
+    document.getElementById('raidMapFilter').addEventListener('input', renderRaidPlan);
+
+    function renderSummary() {
+      const s = state.summary;
+      const st = state.sync;
+      if (!s) return;
+      const m = (s.modes && s.modes[state.mode]) || { events: 0, distinct_quests_observed: 0, status_counts: {} };
+      const catCounts = m.catalog_status_counts || m.status_counts || {};
+      const catActive = catCounts.Activa ?? m.status_counts.Activa ?? 0;
+      const catDone = catCounts.Completada ?? m.status_counts.Completada ?? 0;
+      const catObserved = m.catalog_quests_observed ?? m.distinct_quests_observed ?? 0;
+      document.getElementById('kpiTotal').textContent = s.total_events;
+      document.getElementById('kpiReceipt').textContent = s.sheets_receipt_verified
+        ? ('Recibo Sheets OK · ' + (s.sheets_imported_utc || '').slice(0, 19).replace('T', ' '))
+        : 'Recibo Sheets pendiente';
+      document.getElementById('kpiActive').textContent = catActive;
+      document.getElementById('kpiModeLabel').textContent = 'Aceptadas en ' + state.mode + ' · ' + m.events + ' eventos';
+      document.getElementById('kpiDone').textContent = catDone;
+      document.getElementById('kpiObserved').textContent = catObserved + ' misiones de catálogo';
+
+      if (st) {
+        const unsynced = Number(st.unsynced_local_events ?? 0);
+        const sessOk = st.local_sessions_ok ?? st.local_sessions_scanned ?? 0;
+        const sessTot = st.local_sessions_total ?? 0;
+        const logsPath = st.logs_dir || st.eft_logs_dir || 'No detectado';
+        const hostName = st.host || '-';
+        const shaShort = st.cloud_snapshot_sha256 ? (st.cloud_snapshot_sha256.slice(0, 16) + '...') : '-';
+        document.getElementById('kpiUnsynced').textContent = unsynced;
+        document.getElementById('kpiHost').textContent = `${hostName} · ${sessOk}/${sessTot} sesiones`;
+        const dot = document.getElementById('syncDot');
+        const txt = document.getElementById('syncText');
+        if (unsynced === 0 && st.sheets_receipt_verified) {
+          dot.className = 'dot ok';
+          txt.textContent = 'Sincronizado (' + (st.cloud_total_events ?? s.total_events) + ' ev)';
+        } else {
+          dot.className = 'dot warn';
+          txt.textContent = unsynced + ' pendientes en esta PC';
+        }
+        document.getElementById('multiPcDetails').innerHTML = `
+          <div><b>Equipo:</b> ${esc(hostName)}</div>
+          <div><b>Logs EFT:</b> <code>${esc(logsPath)}</code></div>
+          <div><b>Nube / Sync:</b> <code>${esc(st.sync_dir || '-')}</code></div>
+          <div><b>Snapshot SHA-256:</b> <code>${esc(shaShort)}</code></div>
+          <div><b>Estado:</b> <span class="tag ok">${esc(st.action_taken || 'ok')}</span></div>
+        `;
+      }
+    }
+
+    function renderRaidPlan() {
+      const rp = state.raidPlan;
+      const box = document.getElementById('raidContainer');
+      if (!rp) return;
+      const filter = document.getElementById('raidMapFilter').value.trim().toLowerCase();
+      const maps = (rp.maps_ranked || []).filter(m => !filter || m.map.toLowerCase().includes(filter));
+      if (!maps.length) {
+        box.innerHTML = '<p style="color:var(--muted);">No hay misiones activas para ese filtro.</p>';
+        return;
+      }
+      box.innerHTML = maps.map(m => `
+        <div class="map-block">
+          <div class="map-head">
+            <h3>${esc(m.map)}</h3>
+            <span class="tag kappa">${m.active_quest_count} activas</span>
+          </div>
+          <div>
+            ${m.quests.map(q => `
+              <span class="quest-chip">
+                ${q.wiki_link ? `<a href="${esc(q.wiki_link)}" target="_blank">${esc(q.name)}</a>` : esc(q.name)}
+                <span style="color:var(--muted);">(${esc(q.trader)})</span>
+                ${q.kappa_required ? '<span class="tag kappa">Kappa</span>' : ''}
+              </span>
+            `).join('')}
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function renderPriorities() {
+      const tbody = document.getElementById('prioTable');
+      const data = state.prioData;
+      if (!data) return;
+
+      const sel = document.getElementById('prioGoalSelect');
+      if (sel && Array.isArray(data.available_goals) && data.available_goals.length) {
+        const shortLabels = {
+          all: 'Objetivo: Todas',
+          kappa: 'Kappa',
+          containers: 'Contenedores',
+          meta_ammo: 'Municiones',
+          gear_crafts: 'Equipo y crafts'
+        };
+        const curVal = state.prioGoal || 'all';
+        sel.innerHTML = data.available_goals.map(g => {
+          const base = shortLabels[g.id] || g.label;
+          return `<option value="${esc(g.id)}" title="${esc(g.label)}">${esc(base)} (${g.count})</option>`;
+        }).join('');
+        sel.value = curVal;
+      }
+
+      const qFilter = (document.getElementById('prioSearchInput')?.value || '').trim().toLowerCase();
+      let list = Array.from(data.prioritized || []);
+      if (qFilter) {
+        list = list.filter(x =>
+          (x.name || '').toLowerCase().includes(qFilter) ||
+          (x.trader || '').toLowerCase().includes(qFilter) ||
+          (x.primary_map || '').toLowerCase().includes(qFilter) ||
+          (x.goal_badge || '').toLowerCase().includes(qFilter)
+        );
+      }
+
+      const dir = state.prioSortDir === 'desc' ? -1 : 1;
+      if (state.prioSortCol === 'name') {
+        list.sort((a, b) => dir * String(a.name || '').localeCompare(String(b.name || ''), 'es', { sensitivity: 'base' }));
+      } else if (state.prioSortCol === 'trader') {
+        list.sort((a, b) => {
+          const tc = dir * String(a.trader || '').localeCompare(String(b.trader || ''), 'es', { sensitivity: 'base' });
+          if (tc !== 0) return tc;
+          const lc = (Number(a.trader_level || 1) - Number(b.trader_level || 1));
+          if (lc !== 0) return lc;
+          return String(a.name || '').localeCompare(String(b.name || ''), 'es', { sensitivity: 'base' });
+        });
+      } else if (state.prioSortCol === 'map') {
+        const mapKey = (m) => {
+          const s = String(m || '');
+          return s.toLowerCase().includes('sin mapa') ? 'zzzzzz' : s;
+        };
+        list.sort((a, b) => {
+          const mc = dir * mapKey(a.primary_map).localeCompare(mapKey(b.primary_map), 'es', { sensitivity: 'base' });
+          if (mc !== 0) return mc;
+          return String(a.name || '').localeCompare(String(b.name || ''), 'es', { sensitivity: 'base' });
+        });
+      } else if (state.prioSortCol === 'chain') {
+        list.sort((a, b) => {
+          const cc = dir * (Number(a.total_chain_unlocks || 0) - Number(b.total_chain_unlocks || 0));
+          if (cc !== 0) return cc;
+          return String(a.name || '').localeCompare(String(b.name || ''), 'es', { sensitivity: 'base' });
+        });
+      }
+
+      document.querySelectorAll('#tab-prioridades th.sortable').forEach(th => {
+        const col = th.dataset.sort;
+        const arr = document.getElementById('sortArrow-' + col);
+        const isAct = (state.prioSortCol === col) || (state.prioSortCol === 'default' && col === 'chain');
+        th.classList.toggle('active-sort', isAct);
+        if (arr) {
+          if (!isAct) arr.textContent = '↕';
+          else if (state.prioSortCol === 'default') arr.textContent = '▼';
+          else arr.textContent = state.prioSortDir === 'asc' ? '▲' : '▼';
+        }
+      });
+
+      const countBadge = document.getElementById('prioCountBadge');
+      if (countBadge) countBadge.textContent = `${list.length} misiones`;
+
+      if (!list.length) {
+        tbody.innerHTML = '<tr><td colspan="7" style="color:var(--muted);">No hay misiones activas que coincidan con este objetivo o filtro.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = list.map((q, i) => {
+        const ll = Number(q.trader_level || 1);
+        const st = q.status || 'Activa';
+        const showStatus = state.prioScope === 'all' || state.prioScope === 'completed';
+        const statusTag = showStatus
+          ? (st === 'Completada'
+              ? '<span class="tag ok" style="margin-left:6px;opacity:0.85;">✓ Completada</span>'
+              : (st === 'Activa'
+                  ? '<span class="tag kappa" style="margin-left:6px;">Activa</span>'
+                  : '<span class="tag" style="margin-left:6px;">Futura</span>'))
+          : '';
+        const rowOpacity = (state.prioScope === 'all' && st === 'Completada') ? 'opacity:0.6;' : '';
+        const badgeHtml = q.goal_badge
+          ? `<span class="tag ${q.goal_steps === 0 ? 'kappa' : 'ok'}" title="${esc(q.goal_detail || q.goal_badge)}">${esc(q.goal_badge)}</span>`
+          : '-';
+        const chainHtml = q.total_chain_unlocks > 0
+          ? `<span class="tag ok" title="Desbloquea directo: ${esc((q.direct_unlocks || []).join(', '))}">+${q.total_chain_unlocks} misiones</span>`
+          : '<span style="color:var(--muted);">0</span>';
+        const routeBtn = `<button type="button" class="btnShowRoute" data-qid="${esc(q.quest_id)}" style="padding:3px 7px; font-size:11px; margin-right:6px;">Ver ruta</button>`;
+        return `
+          <tr style="${rowOpacity}">
+            <td>${i + 1}</td>
+            <td><b>${esc(q.name)}</b>${statusTag}</td>
+            <td>${esc(q.trader)} <span class="ll-badge" title="Nivel de lealtad requerido del comerciante">LL${ll}</span></td>
+            <td>${esc(q.primary_map)}</td>
+            <td>${chainHtml}</td>
+            <td>${badgeHtml}</td>
+            <td style="white-space:nowrap;">${routeBtn}${q.wiki_link ? `<a href="${esc(q.wiki_link)}" target="_blank">Wiki</a>` : '-'}</td>
+          </tr>
+          <tr id="routeRow-${esc(q.quest_id)}" style="display:none; background:#14171a;">
+            <td colspan="7" id="routeCell-${esc(q.quest_id)}" style="padding:10px 14px;"></td>
+          </tr>
+        `;
+      }).join('');
+
+      tbody.querySelectorAll('.btnShowRoute').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const qid = btn.dataset.qid;
+          const rRow = document.getElementById('routeRow-' + qid);
+          const rCell = document.getElementById('routeCell-' + qid);
+          if (!rRow || !rCell) return;
+          if (rRow.style.display === 'table-row') {
+            rRow.style.display = 'none';
+            btn.textContent = 'Ver ruta';
+            return;
+          }
+          rRow.style.display = 'table-row';
+          btn.textContent = 'Ocultar';
+          rCell.innerHTML = '<span style="color:var(--muted); font-size:12px;">Calculando cadena de prerequisitos...</span>';
+          try {
+            const rt = await api(`/api/quest-route?mode=${encodeURIComponent(state.mode)}&quest_id=${encodeURIComponent(qid)}`);
+            const steps = rt.steps || [];
+            const down = rt.downstream_steps || [];
+            const rewards = rt.direct_rewards || [];
+            const conds = rt.unlock_conditions || [];
+
+            const condsHtml = conds.length
+              ? `<div style="margin-bottom:8px;">
+                  <div style="font-size:12px; margin-bottom:5px;"><b>Requisitos para desbloquear ${esc(rt.target_name)}:</b></div>
+                  <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                    ${conds.map(c => `<span class="tag kappa" style="padding:3px 8px;">${esc(c)}</span>`).join('')}
+                  </div>
+                </div>`
+              : '';
+
+            const prereqHtml = rt.has_prereqs
+              ? `<div style="margin-bottom:8px;">
+                  <div style="font-size:12px; margin-bottom:5px;">
+                    <b>Ruta de misiones previas:</b>
+                    <span class="tag ${rt.remaining_steps === 0 ? 'ok' : 'kappa'}" style="margin-left:6px;">
+                      ${rt.remaining_steps === 0 ? '¡Ya completada!' : ('Te faltan ' + rt.remaining_steps + ' de ' + rt.total_steps + ' misiones')}
+                    </span>
+                  </div>
+                  <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+                    ${steps.map((s, idx) => {
+                      const cls = s.status === 'Completada' ? 'ok' : (s.status === 'Activa' ? 'kappa' : '');
+                      const icon = s.status === 'Completada' ? '✓ ' : (s.status === 'Activa' ? '● ' : '○ ');
+                      const arrow = idx < steps.length - 1 ? '<span style="color:var(--muted);">→</span>' : '';
+                      return `<span class="tag ${cls}" title="${esc(s.trader)} LL${s.trader_level} · ${esc(s.primary_map)} · ${esc(s.status)}" style="padding:4px 8px; ${s.is_target ? 'border-color:var(--sand); font-weight:700;' : ''}">${icon}${esc(s.name)} <span style="opacity:0.75;">(${esc(s.trader)} LL${s.trader_level})</span></span>${arrow}`;
+                    }).join('')}
+                  </div>
+                </div>`
+              : (!conds.length
+                  ? `<div style="font-size:12px; color:var(--muted); margin-bottom:8px;">
+                      <b>${esc(rt.target_name)}</b> no requiere misiones previas específicas.
+                    </div>`
+                  : '');
+
+            const downHtml = down.length
+              ? `<div style="margin-bottom:${rewards.length ? '8px' : '0'};">
+                  <div style="font-size:12px; margin-bottom:5px;">
+                    <b>Qué misiones desbloquea al completarla (${rt.downstream_count}):</b>
+                  </div>
+                  <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+                    ${down.map(d => {
+                      const cls = d.status === 'Completada' ? 'ok' : (d.status === 'Activa' ? 'kappa' : '');
+                      const badgeStep = d.steps_away === 1 ? 'Directa' : ('+' + d.steps_away + ' pasos');
+                      return `<span class="tag ${cls}" title="${esc(d.trader)} LL${d.trader_level} · ${esc(d.primary_map)} · ${esc(d.status)}" style="padding:4px 8px;">${esc(d.name)} <span style="opacity:0.75;">(${badgeStep}${d.kappa_required ? ' · Kappa' : ''})</span></span>`;
+                    }).join('')}
+                  </div>
+                </div>`
+              : '';
+
+            const rewardsHtml = rewards.length
+              ? `<div>
+                  <div style="font-size:12px; margin-bottom:5px;"><b>Recompensas y desbloqueos directos:</b></div>
+                  <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                    ${rewards.map(rw => `<span class="tag ok" style="padding:3px 8px;">${esc(rw)}</span>`).join('')}
+                  </div>
+                </div>`
+              : '';
+
+            rCell.innerHTML = condsHtml + prereqHtml + downHtml + rewardsHtml;
+          } catch (err) {
+            rCell.innerHTML = '<span style="color:var(--red); font-size:12px;">Error al calcular ruta: ' + esc(err.message) + '</span>';
+          }
+        });
+      });
+    }
+
+    async function loadPriorities() {
+      const goal = state.prioGoal || 'all';
+      const scope = state.prioScope || 'active';
+      const prio = await safeApi(`/api/prioritize?mode=${encodeURIComponent(state.mode)}&scope=${encodeURIComponent(scope)}&goal=${encodeURIComponent(goal)}&limit=600`);
+      if (prio) {
+        state.prioData = prio;
+        renderPriorities();
+      }
+    }
+
+    document.querySelectorAll('#tab-prioridades th.sortable').forEach(th => {
+      th.addEventListener('click', () => {
+        const col = th.dataset.sort;
+        if (state.prioSortCol === col) {
+          state.prioSortDir = state.prioSortDir === 'asc' ? 'desc' : 'asc';
+        } else {
+          state.prioSortCol = col;
+          state.prioSortDir = (col === 'chain') ? 'desc' : 'asc';
+        }
+        renderPriorities();
+      });
+    });
+
+    document.getElementById('prioScopeSelect').addEventListener('change', (e) => {
+      state.prioScope = e.target.value;
+      state.prioSortCol = 'default';
+      loadPriorities();
+    });
+
+    document.getElementById('prioGoalSelect').addEventListener('change', (e) => {
+      state.prioGoal = e.target.value;
+      state.prioSortCol = 'default';
+      loadPriorities();
+    });
+
+    document.getElementById('prioSearchInput').addEventListener('input', renderPriorities);
+
+    async function refreshModeViews() {
+      renderSummary();
+      const [rp, prio, items, recent] = await Promise.all([
+        api('/api/raid-plan?mode=' + encodeURIComponent(state.mode)),
+        api('/api/prioritize?mode=' + encodeURIComponent(state.mode) + '&scope=' + encodeURIComponent(state.prioScope || 'active') + '&goal=' + encodeURIComponent(state.prioGoal || 'all') + '&limit=600'),
+        api('/api/items?mode=' + encodeURIComponent(state.mode) + '&fir_only=true'),
+        api('/api/recent?days=30&mode=' + encodeURIComponent(state.mode))
+      ]);
+      state.raidPlan = rp;
+      renderRaidPlan();
+
+      state.prioData = prio;
+      renderPriorities();
+
+      document.getElementById('itemsTable').innerHTML = (items.items || []).map(it => `
+        <tr>
+          <td><b>${esc(it.item_name)}</b></td>
+          <td><span class="tag kappa">x${it.total_count}</span></td>
+          <td style="color:var(--muted);">${it.quests.map(q => esc(q.quest_name)).join(', ')}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="3">Sin ítems FIR específicos en misiones activas.</td></tr>';
+
+      document.getElementById('choiceContainer').innerHTML = (items.choice_objectives || []).map(co => `
+        <div class="map-block">
+          <b>${esc(co.quest_name)}</b> (${esc(co.trader)}) — <span class="tag warn">x${co.count}</span>
+          <div style="color:var(--muted); margin-top:4px;">${esc(co.description || co.sample_items.join(', '))}</div>
+        </div>
+      `).join('') || 'Sin objetivos multi-opción activos.';
+
+      document.getElementById('recentList').innerHTML = (recent.events || []).slice(0, 12).map(ev => `
+        <div style="padding:4px 0; border-bottom:1px solid var(--border);">
+          <span style="color:var(--muted);">${esc((ev.fecha || '').slice(0, 16))}</span> ·
+          <span class="tag ${ev.evento === 'Completada' ? 'ok' : ''}">${esc(ev.evento)}</span> ·
+          <b>${esc(ev.quest_name)}</b>
+        </div>
+      `).join('') || 'Sin actividad registrada en los últimos 30 días.';
+    }
+
+    function switchTab(name) {
+      document.querySelectorAll('#navTabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+      document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + name));
+    }
+
+    function renderOnboardingAndClients(onb) {
+      if (!onb) return;
+      const badge = document.getElementById('onboardingBadge');
+      badge.textContent = onb.all_ready ? 'Todo vinculado' : 'Configuración pendiente';
+      badge.className = onb.all_ready ? 'tag ok' : 'tag warn';
+
+      document.getElementById('onboardingSteps').innerHTML = `
+        <div class="map-block" style="margin:0;">
+          <div class="row" style="justify-content:space-between;margin-bottom:4px;">
+            <b>1. Nube Google</b>
+            <span class="tag ${onb.cloud_ready ? 'ok' : 'warn'}">${onb.cloud_ready ? 'Conectado' : 'Pendiente'}</span>
+          </div>
+          <div style="font-size:12px;color:var(--muted);">${onb.cloud_mode === 'google_oauth' ? 'Google OAuth directo activo' : (onb.cloud_mode === 'tarkoide_sync' ? 'TarkoideSync detectado' : 'Conectá tu cuenta Google')}</div>
+          ${!onb.cloud_ready ? '<button style="margin-top:8px;" onclick="switchTab(\'ia\')">Configurar Google</button>' : ''}
+        </div>
+        <div class="map-block" style="margin:0;">
+          <div class="row" style="justify-content:space-between;margin-bottom:4px;">
+            <b>2. Escape from Tarkov</b>
+            <span class="tag ${onb.eft_detected ? 'ok' : 'warn'}">${onb.eft_detected ? 'Detectado' : 'Sin logs'}</span>
+          </div>
+          <div style="font-size:12px;color:var(--muted);">${onb.eft_detected ? 'Logs locales autodetectados' : 'Podés usar Escáner OCR local'}</div>
+          ${!onb.eft_detected ? '<button style="margin-top:8px;" onclick="switchTab(\'ocr\')">Abrir Escáner OCR</button>' : ''}
+        </div>
+        <div class="map-block" style="margin:0;">
+          <div class="row" style="justify-content:space-between;margin-bottom:4px;">
+            <b>3. Conectar IA (MCP)</b>
+            <span class="tag ${onb.ai_connected ? 'ok' : 'warn'}">${onb.ai_connected ? 'Conectada' : '1 clic'}</span>
+          </div>
+          <div style="font-size:12px;color:var(--muted);">${onb.ai_connected ? 'Al menos 1 IA vinculada' : 'Vinculá Antigravity/Claude/Cursor'}</div>
+          ${!onb.ai_connected ? '<button class="primary" style="margin-top:8px;" onclick="switchTab(\'ia\')">Conectar IA en 1 clic</button>' : ''}
+        </div>
+      `;
+
+      const listEl = document.getElementById('aiClientsList');
+      listEl.innerHTML = (onb.ai_clients || []).map(cl => `
+        <div class="map-block" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+          <div>
+            <b>${esc(cl.name)}</b>
+            <span class="tag ${cl.connected ? 'ok' : ''}" style="margin-left:6px;">${cl.connected ? 'Conectado' : (cl.installed ? 'Detectado' : 'No detectado')}</span>
+            <div style="font-size:11px;color:var(--muted);">${esc(cl.config_path)}</div>
+          </div>
+          <div>
+            ${cl.connected
+              ? `<button onclick="toggleAiClient('${esc(cl.id)}', false)">Desconectar</button>`
+              : `<button class="primary" onclick="toggleAiClient('${esc(cl.id)}', true)">Conectar (1 clic)</button>`}
+          </div>
+        </div>
+      `).join('');
+    }
+
+    async function toggleAiClient(clientId, connect) {
+      try {
+        const endpoint = connect ? '/api/ai-clients/connect' : '/api/ai-clients/disconnect';
+        const res = await api(endpoint, {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ client_id: clientId })
+        });
+        toast((connect ? 'Conectado: ' : 'Desconectado: ') + (res.name || clientId) + ' (reiniciá esa app para recargar MCP)');
+        const onb = await api('/api/onboarding');
+        renderOnboardingAndClients(onb);
+      } catch (err) { toast('Error cliente IA: ' + err.message); }
+    }
+
+    async function safeApi(path) {
+      try { return await api(path); } catch (err) { return null; }
+    }
+
+    function renderAccountSlot(acc) {
+      if (!acc) return;
+      const name = acc.name || 'Cuenta PMC';
+      const prestige = Number(acc.prestige || 0);
+      const level = Number(acc.level || 0);
+      document.getElementById('accSlotName').textContent = name;
+      document.getElementById('accSlotPrestige').textContent = 'P' + prestige;
+      document.getElementById('accSlotLevel').textContent = level > 0 ? ('Nivel ' + level) : 'Nivel —';
+      const nIn = document.getElementById('accNameInput');
+      if (nIn && document.activeElement !== nIn) nIn.value = acc.name || '';
+      const pIn = document.getElementById('accPrestigeInput');
+      if (pIn && document.activeElement !== pIn) pIn.value = prestige;
+      const lIn = document.getElementById('accLevelInput');
+      if (lIn && document.activeElement !== lIn) lIn.value = level;
+      const fIn = document.getElementById('accFactionInput');
+      if (fIn && document.activeElement !== fIn) fIn.value = acc.faction || '';
+    }
+
+    function renderTrackerStatus(tt) {
+      if (!tt) return;
+      const badge = document.getElementById('ttStatusBadge');
+      const setupBox = document.getElementById('ttSetupBox');
+      const connActions = document.getElementById('ttConnectedActions');
+      const hostSel = document.getElementById('ttHostSelect');
+      const autoRow = document.getElementById('ttAutoPushRow');
+      const chkAuto = document.getElementById('chkTtAutoPush');
+      if (tt.host && hostSel) {
+        hostSel.value = tt.host;
+        const url = 'https://' + tt.host + '/settings#api';
+        document.getElementById('linkTtSettings').href = url;
+        const l2 = document.getElementById('linkTtSettingsConnected');
+        if (l2) l2.href = url;
+      }
+      if (tt.connected) {
+        const permLabel = tt.can_write ? 'Lectura + Escritura' : 'Solo lectura';
+        const modeLabel = tt.token_game_mode ? (' · ' + tt.token_game_mode.toUpperCase()) : '';
+        badge.textContent = `Conectado (${permLabel}${modeLabel})`;
+        badge.className = 'tag ok';
+        if (setupBox) setupBox.style.display = 'none';
+        if (connActions) connActions.style.display = 'flex';
+        if (autoRow) autoRow.style.display = tt.can_write ? 'block' : 'none';
+        if (chkAuto) chkAuto.checked = Boolean(tt.auto_push);
+      } else {
+        badge.textContent = 'Opcional · Desconectado';
+        badge.className = 'tag';
+        if (setupBox) setupBox.style.display = 'block';
+        if (connActions) connActions.style.display = 'none';
+        if (autoRow) autoRow.style.display = 'none';
+      }
+    }
+
+    function renderProfileGuard(g) {
+      if (!g) return;
+      const badge = document.getElementById('guardStatusBadge');
+      const box = document.getElementById('guardSummaryBox');
+      const list = document.getElementById('guardAccountsList');
+      const portBadge = document.getElementById('portableModeBadge');
+      const banner = document.getElementById('accountGuardBanner');
+      if (!badge || !box || !list) return;
+
+      const st = g.status || 'no_logs';
+      if (st === 'ok') {
+        badge.textContent = 'Protegido · Cuenta verificada';
+        badge.className = 'tag ok';
+      } else if (st === 'selection_required') {
+        badge.textContent = 'Elegí tu cuenta EFT';
+        badge.className = 'tag warn';
+      } else if (st === 'foreign_only') {
+        badge.textContent = 'Otra cuenta bloqueada';
+        badge.className = 'tag warn';
+      } else if (st === 'foreign_detected') {
+        badge.textContent = g.unacknowledged_foreign_count > 0 ? 'Otra cuenta bloqueada' : 'Protegido (PC compartida)';
+        badge.className = g.unacknowledged_foreign_count > 0 ? 'tag warn' : 'tag ok';
+      } else {
+        badge.textContent = 'Sin logs locales';
+        badge.className = 'tag';
+      }
+
+      const blockedNote = g.blocked_events_count > 0
+        ? ` · <b>${g.blocked_events_count}</b> eventos ajenos bloqueados.`
+        : '';
+      box.innerHTML = `${esc(g.message || '')}${blockedNote}`;
+
+      if (portBadge) {
+        const modeTxt = g.portable_mode ? 'Modo Portable (TarkoideData)' : 'Instalación estándar';
+        portBadge.innerHTML = `<span class="tag">${esc(modeTxt)}</span> · Sesiones: ${g.sessions_ok || 0}/${g.sessions_total || 0}`;
+      }
+
+      const accounts = g.local_accounts || [];
+      window._guardAccounts = accounts;
+      if (!accounts.length) {
+        list.innerHTML = `<div class="map-block" style="font-size:12px; color:var(--muted);">
+          Todavía no hay logs locales de Escape from Tarkov en esta PC. Tu progreso de la nube sigue 100 % disponible para consultar con IA o actualizar por OCR.
+        </div>`;
+      } else {
+        list.innerHTML = accounts.map((acc, idx) => {
+          const gs = acc.guard_status || 'foreign';
+          const tagCls = gs === 'authorized' ? 'ok' : (gs === 'ignored' ? '' : 'warn');
+          const modesStr = (acc.modes || []).join(', ') || '—';
+          let actions = '';
+          if (gs === 'pending_selection') {
+            actions = `<button class="primary" onclick="guardAuthorizeAccount(${idx})">Usar esta cuenta</button>`;
+          } else if (gs === 'foreign') {
+            actions = `
+              <button onclick="guardIgnoreAccount(${idx})">Ignorar (otra persona)</button>
+              <button onclick="guardAuthorizeAccount(${idx})">Autorizar (es mía)</button>
+            `;
+          } else if (gs === 'ignored') {
+            actions = `
+              <button onclick="guardRevokeAccount(${idx})">Quitar de ignoradas</button>
+              <button onclick="guardAuthorizeAccount(${idx})">Autorizar (es mía)</button>
+            `;
+          } else if (gs === 'authorized') {
+            const profs = acc.profiles || {};
+            const isLocalTrusted = Object.keys(profs).some(fp => g.trusted_profiles && g.trusted_profiles[fp]);
+            if (isLocalTrusted) {
+              actions = `<button onclick="guardRevokeAccount(${idx})">Revocar autorización local</button>`;
+            }
+          }
+          return `<div class="map-block" style="margin-bottom:8px;">
+            <div class="row" style="justify-content:space-between; margin-bottom:4px;">
+              <div>
+                <b>${esc(acc.short_id || 'Cuenta EFT')}</b>
+                <span class="tag ${tagCls}" style="margin-left:6px;">${esc(acc.guard_label || gs)}</span>
+              </div>
+              <span style="font-size:11px; color:var(--muted);">Última actividad: ${esc(acc.last_seen || '—')}</span>
+            </div>
+            <div style="font-size:12px; color:var(--muted); margin-bottom:${actions ? '8px' : '0'};">
+              Modos: <b>${esc(modesStr)}</b> · Sesiones: <b>${acc.sessions_count || 0}</b> · Eventos de misiones: <b>${acc.events_count || 0}</b>
+            </div>
+            ${actions ? `<div class="row" style="margin:0;">${actions}</div>` : ''}
+          </div>`;
+        }).join('');
+      }
+
+      // Conditional non-intrusive alert banner on Resumen ONLY when action is needed!
+      if (banner) {
+        if (g.needs_selection) {
+          banner.style.display = 'block';
+          banner.innerHTML = `
+            <div class="row" style="justify-content:space-between; margin-bottom:6px;">
+              <b style="color:var(--sand);">Protección Multi-PC: elegí tu cuenta de Escape from Tarkov</b>
+              <span class="tag warn">Importación pausada por seguridad</span>
+            </div>
+            <p style="margin:0 0 10px; font-size:13px; color:var(--text);">
+              ${esc(g.message)}
+            </p>
+            <div class="row" style="margin:0;">
+              <button class="primary" onclick="switchTab('apps')">Elegir mi cuenta en Vincular Apps</button>
+            </div>
+          `;
+        } else if (g.unacknowledged_foreign_count > 0) {
+          banner.style.display = 'block';
+          banner.innerHTML = `
+            <div class="row" style="justify-content:space-between; margin-bottom:6px;">
+              <b style="color:var(--sand);">Protección Multi-PC activa: se bloqueó otra cuenta de EFT en esta PC</b>
+              <span class="tag warn">${g.blocked_events_count || 0} eventos ajenos bloqueados</span>
+            </div>
+            <p style="margin:0 0 10px; font-size:13px; color:var(--text);">
+              ${esc(g.message)}
+            </p>
+            <div class="row" style="margin:0;">
+              <button class="primary" onclick="switchTab('apps')">Revisar en Vincular Apps</button>
+            </div>
+          `;
+        } else {
+          banner.style.display = 'none';
+        }
+      }
+    }
+
+    async function guardAuthorizeAccount(idx) {
+      const acc = (window._guardAccounts || [])[idx];
+      if (!acc || !acc.profiles) return;
+      if (acc.guard_status !== 'pending_selection') {
+        const ok = confirm(`¿Seguro que ${acc.short_id} pertenece a TU cuenta de Escape from Tarkov? Sus eventos se sincronizarán con tu planilla.`);
+        if (!ok) return;
+      }
+      showLoading('Autorizando cuenta EFT y sincronizando...', 'Verificando huella y actualizando tu nube');
+      try {
+        const updated = await api('/api/profiles/authorize', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ profiles: acc.profiles })
+        });
+        renderProfileGuard(updated);
+        hideLoading();
+        toast(`Cuenta ${acc.short_id} autorizada. Sincronizando...`);
+        await runLiveSync(true);
+      } catch (err) {
+        hideLoading();
+        toast('Error al autorizar cuenta: ' + err.message);
+      }
+    }
+
+    async function guardIgnoreAccount(idx) {
+      const acc = (window._guardAccounts || [])[idx];
+      if (!acc || !acc.profiles) return;
+      try {
+        const updated = await api('/api/profiles/ignore', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ huellas: Object.keys(acc.profiles) })
+        });
+        renderProfileGuard(updated);
+        toast(`Cuenta ${acc.short_id} marcada como ignorada (seguirá bloqueada)`);
+      } catch (err) { toast('Error: ' + err.message); }
+    }
+
+    async function guardRevokeAccount(idx) {
+      const acc = (window._guardAccounts || [])[idx];
+      if (!acc || !acc.profiles) return;
+      try {
+        const updated = await api('/api/profiles/revoke', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ huellas: Object.keys(acc.profiles) })
+        });
+        renderProfileGuard(updated);
+        toast(`Estado actualizado para ${acc.short_id}`);
+      } catch (err) { toast('Error: ' + err.message); }
+    }
+
+    async function loadAll() {
+      try {
+        const [summary, sync, cfg, startup, gstat, onb, acc, tt, guard] = await Promise.all([
+          safeApi('/api/summary'),
+          safeApi('/api/sync-status'),
+          safeApi('/api/config'),
+          safeApi('/api/startup'),
+          safeApi('/api/google/status'),
+          safeApi('/api/onboarding'),
+          safeApi('/api/account'),
+          safeApi('/api/apps/tarkovtracker/status'),
+          safeApi('/api/profiles/guard')
+        ]);
+        state.summary = summary;
+        state.sync = sync;
+        if (acc) renderAccountSlot(acc);
+        if (tt) renderTrackerStatus(tt);
+        if (guard) renderProfileGuard(guard);
+        if (onb) renderOnboardingAndClients(onb);
+        if (startup) document.getElementById('chkStartup').checked = Boolean(startup.enabled);
+
+        if (gstat) {
+          const b1 = document.getElementById('stepGoogleAuthBadge');
+          const b2 = document.getElementById('stepGoogleSheetBadge');
+          const b3 = document.getElementById('stepGoogleSyncBadge');
+          b1.textContent = gstat.signed_in ? 'Conectado' : 'Pendiente';
+          b1.className = gstat.signed_in ? 'tag ok' : 'tag warn';
+          b2.textContent = gstat.spreadsheet_id ? 'Vinculada' : 'Pendiente';
+          b2.className = gstat.spreadsheet_id ? 'tag ok' : 'tag warn';
+          const devNotice = document.getElementById('devOAuthNotice');
+          if (devNotice) {
+            devNotice.style.display = gstat.has_client_id ? 'none' : 'block';
+          }
+          const openSheetLink = document.getElementById('linkOpenGoogleSheet');
+          if (openSheetLink) {
+            if (gstat.spreadsheet_id) {
+              openSheetLink.href = 'https://docs.google.com/spreadsheets/d/' + encodeURIComponent(gstat.spreadsheet_id) + '/edit';
+              openSheetLink.style.display = 'inline-block';
+            } else {
+              openSheetLink.style.display = 'none';
+            }
+          }
+          if (gstat.signed_in && gstat.spreadsheet_id && gstat.sync_backend === 'google_oauth') {
+            b3.textContent = 'Activo (automático)';
+            b3.className = 'tag ok';
+          } else if (gstat.signed_in && gstat.spreadsheet_id) {
+            b3.textContent = 'Listo para ejecutar';
+            b3.className = 'tag warn';
+          } else {
+            b3.textContent = 'Listo tras Paso 2';
+            b3.className = 'tag';
+          }
+        }
+
+        const cloudBox = document.getElementById('cloudSimpleSummary');
+        if (summary && summary.sheets_receipt_verified) {
+          cloudBox.innerHTML = `<span class="tag ok">Conectado</span> <b>${summary.total_events} eventos</b> sincronizados con tu Google Sheet (recibo verificado).`;
+        } else if (gstat && gstat.signed_in) {
+          cloudBox.innerHTML = `<span class="tag ok">Google conectado</span> Planilla: <code>${esc(gstat.spreadsheet_id || 'pendiente')}</code>`;
+        } else {
+          cloudBox.innerHTML = `<span class="tag warn">Pendiente</span> Abrí Configuración avanzada abajo para iniciar sesión con Google.`;
+        }
+
+        if (cfg) {
+          if (cfg.default_mode) {
+            state.mode = cfg.default_mode;
+            document.getElementById('modeSelect').value = cfg.default_mode;
+          }
+          document.getElementById('cfgBackend').value = cfg.sync_backend || 'tarkoide_sync';
+          document.getElementById('cfgSheetId').value = cfg.spreadsheet_id || '';
+          document.getElementById('cfgLogsDir').value = cfg.logs_dir || '';
+        }
+
+        const stdioSnippet = JSON.stringify({
+          mcpServers: {
+            tarkoide: {
+              command: "python",
+              args: ["-m", "tarkoide_ai.mcp_server"],
+              env: { PYTHONPATH: "C:\\Proyectos\\Tarkoide", PYTHONUTF8: "1" }
+            }
+          }
+        }, null, 2);
+        document.getElementById('mcpSnippet').textContent = stdioSnippet;
+        document.getElementById('btnCopyMcpStdio').onclick = () => {
+          navigator.clipboard.writeText(stdioSnippet);
+          toast('Config MCP copiada al portapapeles');
+        };
+        document.getElementById('btnCopyMcpHttp').onclick = () => {
+          navigator.clipboard.writeText(JSON.stringify({ mcpServers: { "tarkoide-http": { url: location.origin + "/mcp" } } }, null, 2));
+          toast('URL MCP local copiada al portapapeles');
+        };
+
+        await refreshModeViews();
+      } catch (err) {
+        toast('Error: ' + err.message);
+      }
+    }
+
+    async function copyBriefForAnyAI() {
+      try {
+        const resp = await fetch('/api/brief.md?mode=' + encodeURIComponent(state.mode));
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const text = await resp.text();
+        await navigator.clipboard.writeText(text);
+        toast('Progreso de ' + state.mode + ' copiado — pegalo (Ctrl+V) en DeepSeek, ChatGPT, Claude o Gemini');
+      } catch (err) {
+        toast('No se pudo copiar el resumen: ' + err.message);
+      }
+    }
+
+    document.getElementById('btnCopyForAnyAI2').addEventListener('click', copyBriefForAnyAI);
+
+    async function runLiveSync(showToast = false) {
+      const dot = document.getElementById('syncDot');
+      const txt = document.getElementById('syncText');
+      dot.className = 'dot warn';
+      txt.textContent = 'Sincronizando...';
+      try {
+        const res = await api('/api/actions/sync', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: '{}'
+        });
+        state.sync = res;
+        state.summary = await safeApi('/api/summary');
+        const onb = await safeApi('/api/onboarding');
+        if (onb) renderOnboardingAndClients(onb);
+        await refreshModeViews();
+        if (showToast) toast('Sincronización completa: ' + res.action_taken);
+      } catch (err) {
+        dot.className = 'dot warn';
+        txt.textContent = 'Error sync';
+        if (showToast) toast('Error sync: ' + err.message);
+      }
+    }
+
+    document.getElementById('btnSyncNow').addEventListener('click', async () => {
+      showLoading('Sincronizando con la nube...', 'Leyendo logs locales y actualizando estado');
+      try { await runLiveSync(true); } finally { hideLoading(); }
+    });
+
+    document.getElementById('btnSaveCfg').addEventListener('click', async () => {
+      try {
+        const body = {
+          default_mode: state.mode,
+          sync_backend: document.getElementById('cfgBackend').value,
+          spreadsheet_id: document.getElementById('cfgSheetId').value.trim(),
+          logs_dir: document.getElementById('cfgLogsDir').value.trim()
+        };
+        await api('/api/config', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+        document.getElementById('cfgStatus').textContent = 'Configuración guardada correctamente.';
+        toast('Configuración guardada');
+      } catch (err) { toast('Error: ' + err.message); }
+    });
+
+    document.getElementById('chkStartup').addEventListener('change', async (e) => {
+      try {
+        const r = await api('/api/startup', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ enabled: e.target.checked }) });
+        toast(r.enabled ? 'Inicio automático con Windows activado' : 'Inicio automático desactivado');
+      } catch (err) { toast('Error inicio Windows: ' + err.message); }
+    });
+
+    document.getElementById('btnGoogleLogin').addEventListener('click', async () => {
+      try {
+        toast('Abriendo página oficial de Google para elegir tu cuenta...');
+        await api('/api/google/login', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
+        document.getElementById('cfgStatus').textContent = 'Sesión de Google conectada correctamente.';
+        toast('Google conectado');
+        await loadAll();
+      } catch (err) { toast('Google OAuth: ' + err.message); }
+    });
+
+    document.getElementById('btnImportOAuthJson').addEventListener('click', async () => {
+      try {
+        const res = await api('/api/google/import-client-json', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
+        if (res && res.imported) {
+          toast('Credenciales OAuth de TARKOIDE cargadas — ya podés tocar "1. Iniciar sesión con Google"');
+          await loadAll();
+        }
+      } catch (err) { toast('Error JSON OAuth: ' + err.message); }
+    });
+
+    document.getElementById('btnGoogleSheet').addEventListener('click', async () => {
+      try {
+        toast('Buscando o creando planilla Tarkoide...');
+        const info = await api('/api/google/setup-sheet', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
+        document.getElementById('cfgSheetId').value = info.spreadsheet_id;
+        document.getElementById('cfgStatus').textContent = (info.created ? 'Planilla creada: ' : 'Planilla vinculada: ') + info.spreadsheet_id;
+        toast(info.created ? 'Planilla Tarkoide creada en tu Drive' : 'Planilla Tarkoide vinculada');
+        await loadAll();
+      } catch (err) { toast('Planilla Google: ' + err.message); }
+    });
+
+    document.getElementById('btnGoogleDirectSync').addEventListener('click', async () => {
+      showLoading('Sincronizando directo con Google...', 'Actualizando T2_Eventos, T2_VistaIA y Drive');
+      try {
+        const r = await api('/api/google/sync-direct', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ dry_run: false }) });
+        const mdNote = r.drive_markdown ? ' · TARKOIDE_Estado_IA.md en Drive OK' : '';
+        const msg = `¡Sincronizado directo OK! +${r.events_appended} eventos (total ${r.total_events_after}) · T2_VistaIA: ${r.vista_ia_rows_written} filas${mdNote}.`;
+        document.getElementById('cfgStatus').textContent = msg;
+        document.getElementById('stepGoogleSyncResult').textContent = msg;
+        toast('Google Sheets sincronizado directo (' + r.total_events_after + ' eventos)');
+        await loadAll();
+      } catch (err) { toast('Error Sync directo: ' + err.message); }
+      finally { hideLoading(); }
+    });
+
+    async function pickOcrPath(mode) {
+      try {
+        const res = await api('/api/actions/pick-path', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ mode })
+        });
+        if (res && res.path) {
+          document.getElementById('ocrPathInput').value = res.path;
+          toast('Ruta seleccionada: ' + res.path);
+        }
+      } catch (err) {
+        toast('Error al abrir selector: ' + err.message);
+      }
+    }
+
+    document.getElementById('btnPickOcrFile').addEventListener('click', () => pickOcrPath('file'));
+    document.getElementById('btnPickOcrFolder').addEventListener('click', () => pickOcrPath('folder'));
+
+    document.getElementById('btnRunOcr').addEventListener('click', async () => {
+      const target = document.getElementById('ocrPathInput').value.trim();
+      if (!target) { toast('Ingresá o elegí una captura o carpeta'); return; }
+      const out = document.getElementById('ocrOutput');
+      showLoading('Analizando capturas con OCR local...', 'Detectando misiones y estados en segundo plano');
+      try {
+        const res = await api('/api/actions/ocr-scan', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ path: target, game_mode: state.mode === 'PvpSeason' ? 'pvp-season' : 'regular' })
+        });
+        const files = res.scanned_files || [];
+        const diffs = res.differences || [];
+        const filesHtml = files.length
+          ? `<div class="map-block" style="margin-top:12px;">
+              <h3>Capturas analizadas (${res.images_ok || 0} de Tarkov · ${res.images_skipped || 0} ignoradas)</h3>
+              <div style="font-size:12px;">
+                ${files.map(f => `<div style="margin:3px 0;">
+                  <span class="tag ${f.accepted ? 'ok' : 'warn'}">${f.accepted ? 'Tarkov OK' : 'Ignorada'}</span>
+                  <b>${esc(f.file)}</b> — <span style="color:var(--muted);">${esc(f.reason)}</span>
+                </div>`).join('')}
+              </div>
+            </div>`
+          : '';
+        window._lastOcrDiffs = diffs;
+        const actionableCount = diffs.filter(d => d.target_status).length;
+        const diffsHtml = diffs.length
+          ? `<div class="map-block" style="margin-top:10px; border-color:var(--sand);">
+              <div class="row" style="justify-content:space-between; margin-bottom:8px;">
+                <h3 style="color:var(--sand); margin:0;">Diferencias detectadas vs tu progreso actual en TARKOIDE (${diffs.length})</h3>
+                ${actionableCount > 0 ? `<div class="row" style="margin:0;">
+                  <button id="btnOcrToggleAll" style="padding:5px 9px; font-size:12px;">Marcar/Desmarcar</button>
+                  <button class="primary" id="btnOcrApply">Aplicar seleccionadas a TARKOIDE (${actionableCount})</button>
+                </div>` : ''}
+              </div>
+              <div style="font-size:12px; color:var(--muted); margin-bottom:8px;">
+                Los cambios son <b>100 % aditivos y validados</b> (compatibles con Google Sheets / Sync2 v16 y sin borrar historial). Revisá las tildes y tocá aplicar:
+              </div>
+              <div style="font-size:12px; max-height:260px; overflow-y:auto;">
+                ${diffs.map((d, idx) => `<label style="display:flex; align-items:center; gap:8px; margin:4px 0; cursor:${d.target_status ? 'pointer' : 'default'};">
+                  ${d.target_status ? `<input type="checkbox" class="ocrDiffChk" data-idx="${idx}" checked />` : '<span style="width:14px;display:inline-block;"></span>'}
+                  <span class="tag ${d.kind === 'conflict' ? 'warn' : 'kappa'}">${d.kind === 'conflict' ? 'Desfasada' : 'Faltante'}</span>
+                  <b>${esc(d.name)}</b> <span style="color:var(--muted);">(${esc(d.trader)})</span> · En Tarkov: <b>${esc(d.ocr_status)}</b> · En TARKOIDE: <b>${esc(d.tarkoide_status)}</b>
+                </label>`).join('')}
+              </div>
+            </div>`
+          : (res.images_ok > 0
+              ? '<div class="map-block" style="margin-top:10px;"><span class="tag ok">Sin diferencias</span> Todas las misiones detectadas coinciden con tu progreso actual en TARKOIDE.</div>'
+              : '');
+
+        const completedDirect = res.detected_completed || [];
+        const completedInferred = res.inferred_completed || [];
+        const avail = res.detected_available || [];
+        const locked = res.detected_locked || [];
+
+        out.innerHTML = `
+          ${filesHtml}
+          ${diffsHtml}
+          <div class="grid-2" style="margin-top:12px;">
+            <div class="map-block">
+              <h3>Aceptadas / Activas (${res.detected_count || 0})</h3>
+              ${(res.detected_active || []).map(q => `<div style="margin:3px 0;"><span class="tag ok">${Math.round(q.confidence*100)}%</span> <b>${esc(q.name)}</b> <span style="color:var(--muted);">(${esc(q.trader)} · ${esc(q.status_hint)})</span></div>`).join('') || '<span style="color:var(--muted);">Ninguna</span>'}
+            </div>
+            <div class="map-block">
+              <h3>Completadas (${completedDirect.length} en captura + ${completedInferred.length} inferidas)</h3>
+              ${completedDirect.map(q => `<div style="margin:3px 0;"><span class="tag ok">Completada</span> <b>${esc(q.name)}</b> <span style="color:var(--muted);">(${esc(q.trader)})</span></div>`).join('')}
+              ${completedInferred.map(q => `<div style="margin:3px 0;"><span class="tag kappa">Inferida</span> <b>${esc(q.name)}</b> <span style="color:var(--muted);">← ${esc(q.required_by.join(', '))}</span></div>`).join('')}
+              ${(!completedDirect.length && !completedInferred.length) ? '<span style="color:var(--muted);">Ninguna</span>' : ''}
+            </div>
+            <div class="map-block">
+              <h3>No aceptadas / Disponibles (${avail.length})</h3>
+              ${avail.map(q => `<div style="margin:3px 0;"><span class="tag">No aceptada</span> <b>${esc(q.name)}</b> <span style="color:var(--muted);">(${esc(q.trader)})</span></div>`).join('') || '<span style="color:var(--muted);">Ninguna</span>'}
+            </div>
+            <div class="map-block">
+              <h3>Bloqueadas (${locked.length})</h3>
+              ${locked.map(q => `<div style="margin:3px 0;"><span class="tag warn">Bloqueada</span> <b>${esc(q.name)}</b> <span style="color:var(--muted);">(${esc(q.trader)})</span></div>`).join('') || '<span style="color:var(--muted);">Ninguna</span>'}
+            </div>
+          </div>
+        `;
+
+        const btnToggle = document.getElementById('btnOcrToggleAll');
+        if (btnToggle) {
+          btnToggle.addEventListener('click', () => {
+            const boxes = Array.from(document.querySelectorAll('.ocrDiffChk'));
+            const allChecked = boxes.every(b => b.checked);
+            boxes.forEach(b => { b.checked = !allChecked; });
+            const n = boxes.filter(b => b.checked).length;
+            const applyBtn = document.getElementById('btnOcrApply');
+            if (applyBtn) applyBtn.textContent = `Aplicar seleccionadas a TARKOIDE (${n})`;
+          });
+          document.querySelectorAll('.ocrDiffChk').forEach(cb => {
+            cb.addEventListener('change', () => {
+              const n = document.querySelectorAll('.ocrDiffChk:checked').length;
+              const applyBtn = document.getElementById('btnOcrApply');
+              if (applyBtn) applyBtn.textContent = `Aplicar seleccionadas a TARKOIDE (${n})`;
+            });
+          });
+        }
+        const btnApply = document.getElementById('btnOcrApply');
+        if (btnApply) {
+          btnApply.addEventListener('click', async () => {
+            const chosen = Array.from(document.querySelectorAll('.ocrDiffChk:checked'))
+              .map(cb => window._lastOcrDiffs[Number(cb.dataset.idx)])
+              .filter(d => d && d.target_status);
+            if (!chosen.length) { toast('Seleccioná al menos 1 diferencia'); return; }
+            btnApply.disabled = true;
+            showLoading('Aplicando diferencias a TARKOIDE...', 'Validando eventos y actualizando progreso');
+            try {
+              const applied = await api('/api/actions/ocr-apply', {
+                method: 'POST',
+                headers: {'Content-Type':'application/json'},
+                body: JSON.stringify({ mode: state.mode, updates: chosen, dry_run: false })
+              });
+              toast(`¡Listo! +${applied.applied_count} correcciones aplicadas (${applied.total_events_after} eventos totales)`);
+              await loadAll();
+              hideLoading();
+              document.getElementById('btnRunOcr').click();
+            } catch (err) {
+              hideLoading();
+              toast('Error al aplicar: ' + err.message);
+              btnApply.disabled = false;
+              btnApply.textContent = `Aplicar seleccionadas a TARKOIDE (${chosen.length})`;
+            }
+          });
+        }
+      } catch (err) {
+        out.innerHTML = '<p style="color:var(--red);">Error OCR: ' + esc(err.message) + '</p>';
+      } finally {
+        hideLoading();
+      }
+    });
+
+    // Account slot shortcut -> opens Vincular Apps tab
+    document.getElementById('accountSlotBtn').addEventListener('click', () => {
+      const btn = document.querySelector('#navTabs button[data-tab="apps"]');
+      if (btn) btn.click();
+    });
+
+    document.getElementById('btnSaveAccount').addEventListener('click', async () => {
+      try {
+        const res = await api('/api/account', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({
+            name: document.getElementById('accNameInput').value.trim(),
+            prestige: Number(document.getElementById('accPrestigeInput').value || 0),
+            level: Number(document.getElementById('accLevelInput').value || 0),
+            faction: document.getElementById('accFactionInput').value
+          })
+        });
+        renderAccountSlot(res);
+        toast('Cuenta actualizada: ' + (res.name || 'PMC') + ' · P' + res.prestige + ' · Nivel ' + res.level);
+      } catch (err) { toast('Error al guardar cuenta: ' + err.message); }
+    });
+
+    document.getElementById('ttHostSelect').addEventListener('change', (e) => {
+      document.getElementById('linkTtSettings').href = 'https://' + e.target.value + '/settings#api';
+    });
+
+    document.getElementById('chkTtAutoPush').addEventListener('change', async (e) => {
+      try {
+        const r = await api('/api/apps/tarkovtracker/settings', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ auto_push: e.target.checked })
+        });
+        toast(r.auto_push ? 'Envío automático hacia TarkovTracker activado' : 'Envío automático hacia TarkovTracker desactivado');
+      } catch (err) { toast('Error: ' + err.message); }
+    });
+
+    async function runTarkovTrackerSync(endpoint) {
+      const host = document.getElementById('ttHostSelect').value;
+      const token = document.getElementById('ttTokenInput').value.trim();
+      showLoading('Conectando con TarkovTracker...', 'Leyendo nivel, permisos y misiones (api.tarkovtracker.org)');
+      try {
+        const res = await api(endpoint, {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ token, host, mode: state.mode })
+        });
+        document.getElementById('ttTokenInput').value = '';
+        const p = res.progress || {};
+        const alertBox = document.getElementById('ttPrestigeAlert');
+        if (res.prestige_alert && res.prestige_alert.prestige_increased) {
+          alertBox.style.display = 'block';
+          alertBox.innerHTML = `<b>⚠️ Posible cambio de Prestigio / Reset detectado:</b> ${esc(res.prestige_alert.message)}`;
+        } else {
+          alertBox.style.display = 'none';
+        }
+
+        window._lastTtDiffs = res.differences || [];
+        window._lastTtPush = res.push_plan || [];
+        const diffs = window._lastTtDiffs;
+        const pushPlan = window._lastTtPush;
+
+        const diffBlock = diffs.length
+          ? `<div class="map-block" style="margin-top:10px; border-color:var(--sand);">
+              <div class="row" style="justify-content:space-between; margin-bottom:8px;">
+                <b style="color:var(--sand);">TarkovTracker → TARKOIDE (${diffs.length} para importar)</b>
+                <button class="primary" id="btnTtImport">Importar a TARKOIDE (${diffs.length})</button>
+              </div>
+              <div style="font-size:12px; max-height:190px; overflow-y:auto;">
+                ${diffs.map((d, idx) => `<label style="display:flex;align-items:center;gap:8px;margin:4px 0;cursor:pointer;">
+                  <input type="checkbox" class="ttDiffChk" data-idx="${idx}" checked />
+                  <span class="tag ${d.kind === 'conflict' ? 'warn' : 'kappa'}">${d.kind === 'conflict' ? 'Desfasada' : 'Faltante'}</span>
+                  <b>${esc(d.name)}</b> <span style="color:var(--muted);">(${esc(d.trader)} · en TARKOIDE: ${esc(d.tarkoide_status)})</span>
+                </label>`).join('')}
+              </div>
+            </div>`
+          : '<div class="map-block" style="margin-top:10px;"><span class="tag ok">TarkovTracker → TARKOIDE al día</span> Todas las misiones completadas en TarkovTracker ya están en TARKOIDE.</div>';
+
+        let pushBlock = '';
+        if (!res.can_write) {
+          pushBlock = `<div class="map-block" style="margin-top:10px; font-size:12px; color:var(--muted);">
+            <b>TARKOIDE → TarkovTracker (solo lectura):</b> este token tiene solo permiso de lectura (<code>GP</code>). Si querés que TARKOIDE también actualice tus misiones y nivel en TarkovTracker, conectá un token con permiso <b>Update personal progress</b> (<code>WP</code>).
+          </div>`;
+        } else if (pushPlan.length) {
+          pushBlock = `<div class="map-block" style="margin-top:10px; border-color:var(--green);">
+              <div class="row" style="justify-content:space-between; margin-bottom:8px;">
+                <b style="color:var(--green);">TARKOIDE → TarkovTracker (${pushPlan.length} para enviar)</b>
+                <button class="primary" id="btnTtPush">Enviar a TarkovTracker (${pushPlan.length})</button>
+              </div>
+              <div style="font-size:12px; max-height:190px; overflow-y:auto;">
+                ${pushPlan.map((u, idx) => `<label style="display:flex;align-items:center;gap:8px;margin:4px 0;cursor:pointer;">
+                  <input type="checkbox" class="ttPushChk" data-idx="${idx}" checked />
+                  <span class="tag ${u.state === 'completed' ? 'ok' : 'kappa'}">${esc(u.tarkoide_status)}</span>
+                  <b>${esc(u.name)}</b> <span style="color:var(--muted);">(${esc(u.trader)} · en TarkovTracker: ${esc(u.tracker_status)})</span>
+                </label>`).join('')}
+              </div>
+            </div>`;
+        } else {
+          pushBlock = '<div class="map-block" style="margin-top:10px;"><span class="tag ok">TARKOIDE → TarkovTracker al día</span> TarkovTracker ya refleja todas tus misiones de TARKOIDE.</div>';
+        }
+
+        const modeNote = res.mode_used ? ` · Modo token: <b>${esc(res.mode_used)}</b>` : '';
+        document.getElementById('ttOutput').innerHTML = `
+          <div class="map-block" style="font-size:13px;">
+            <b>Perfil leído:</b> ${esc(p.display_name || 'Sin nombre')} · <b>Nivel ${p.player_level || 0}</b> ${p.faction ? ('· ' + esc(p.faction)) : ''}${modeNote}<br/>
+            <span style="color:var(--muted); font-size:12px;">Completadas en TarkovTracker: <b>${p.completed_count || 0}</b> · Activas: <b>${p.active_count || 0}</b> · Permisos: <code>${esc((p.token_permissions || []).join(', ') || 'GP')}</code></span>
+          </div>
+          ${diffBlock}
+          ${pushBlock}
+        `;
+
+        const btnImp = document.getElementById('btnTtImport');
+        if (btnImp) {
+          btnImp.addEventListener('click', async () => {
+            const chosen = Array.from(document.querySelectorAll('.ttDiffChk:checked'))
+              .map(cb => window._lastTtDiffs[Number(cb.dataset.idx)])
+              .filter(Boolean);
+            if (!chosen.length) { toast('Seleccioná al menos 1 misión'); return; }
+            showLoading('Importando misiones desde TarkovTracker...', 'Guardando sin duplicados en TARKOIDE y Google Sheets');
+            try {
+              const applied = await api('/api/actions/ocr-apply', {
+                method: 'POST',
+                headers: {'Content-Type':'application/json'},
+                body: JSON.stringify({ mode: res.mode_used || state.mode, updates: chosen, dry_run: false })
+              });
+              toast(`¡Importadas +${applied.applied_count} misiones desde TarkovTracker!`);
+              await loadAll();
+              hideLoading();
+              runTarkovTrackerSync('/api/apps/tarkovtracker/sync');
+            } catch (err) {
+              hideLoading();
+              toast('Error al importar: ' + err.message);
+            }
+          });
+        }
+
+        const btnPush = document.getElementById('btnTtPush');
+        if (btnPush) {
+          btnPush.addEventListener('click', async () => {
+            const chosen = Array.from(document.querySelectorAll('.ttPushChk:checked'))
+              .map(cb => window._lastTtPush[Number(cb.dataset.idx)])
+              .filter(Boolean);
+            if (!chosen.length) { toast('Seleccioná al menos 1 misión para enviar'); return; }
+            showLoading('Enviando progreso hacia TarkovTracker...', `Actualizando ${chosen.length} misiones vía api.tarkovtracker.org`);
+            try {
+              const lvl = Number(document.getElementById('accLevelInput').value || 0);
+              const pushed = await api('/api/apps/tarkovtracker/push', {
+                method: 'POST',
+                headers: {'Content-Type':'application/json'},
+                body: JSON.stringify({ updates: chosen, level: lvl >= 1 ? lvl : null })
+              });
+              toast(`¡Enviadas ${pushed.pushed_tasks} misiones hacia TarkovTracker!`);
+              hideLoading();
+              runTarkovTrackerSync('/api/apps/tarkovtracker/sync');
+            } catch (err) {
+              hideLoading();
+              toast('Error al enviar a TarkovTracker: ' + err.message);
+            }
+          });
+        }
+        await loadAll();
+        toast('TarkovTracker sincronizado');
+      } catch (err) {
+        toast('TarkovTracker: ' + err.message);
+      } finally {
+        hideLoading();
+      }
+    }
+
+    document.getElementById('btnTtConnect').addEventListener('click', () => runTarkovTrackerSync('/api/apps/tarkovtracker/connect'));
+    document.getElementById('btnTtRefresh').addEventListener('click', () => runTarkovTrackerSync('/api/apps/tarkovtracker/sync'));
+    document.getElementById('btnTtDisconnect').addEventListener('click', async () => {
+      try {
+        await api('/api/apps/tarkovtracker/disconnect', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
+        document.getElementById('ttOutput').innerHTML = '';
+        document.getElementById('ttPrestigeAlert').style.display = 'none';
+        toast('TarkovTracker desconectado');
+        await loadAll();
+      } catch (err) { toast('Error: ' + err.message); }
+    });
+
+    document.getElementById('btnRefreshGuard').addEventListener('click', async () => {
+      try {
+        const g = await api('/api/profiles/guard');
+        renderProfileGuard(g);
+        toast('Cuentas EFT re-escaneadas');
+      } catch (err) { toast('Error: ' + err.message); }
+    });
+
+    window.addEventListener('pagehide', () => {
+      try {
+        navigator.sendBeacon('/api/app/shutdown', '{}');
+      } catch (e) {}
+    });
+
+    loadAll().then(() => runLiveSync(false));
+  </script>
+</body>
+</html>

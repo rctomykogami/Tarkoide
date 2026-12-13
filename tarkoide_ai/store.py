@@ -1,0 +1,690 @@
+"""Read-only data store for TARKOIDE evidence, name catalogs, and tarkov.dev metadata.
+
+Strict safety guarantees:
+- NEVER modifies TarkoideSync, TarkoideCorePreview, or game logs.
+- Verifies SHA-256 hashes of TarkoideSync snapshot and name catalog files (fail-closed).
+- Works fully offline using TarkoideSync JSON files; optionally enriches from tarkov.dev public API.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import string
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+SNAPSHOT_RE = re.compile(r"^tarkoide2-seguimiento-([0-9a-f]{64})\.json$")
+NAMES_RE = re.compile(
+    r"^tarkoide2-nombres-(regular|pvp-season|pve)-(\d{8}T\d{9}Z)-([0-9a-f]{64})\.json$"
+)
+RECEIPT_RE = re.compile(r"^tarkoide2-recibo-([0-9a-f]{64})\.json$")
+
+TARKOV_DEV_JSON_BASE = "https://json.tarkov.dev"
+
+# Official EFT 1.0 trader loyalty-tier quest completion counters (`otherRequirements.globalVariable`)
+EFT_GLOBAL_VAR_LL: Dict[str, Tuple[str, int]] = {
+    # Prapor
+    "6a20540cf1b67a977cc5a088": ("Prapor", 1),
+    "6a2688488bba18e0b0187a04": ("Prapor", 2),
+    "6a32651a811905ed0cac0973": ("Prapor", 3),
+    "6a326525789ae12ecb0b2807": ("Prapor", 4),
+    # Therapist
+    "6a4e4ab3ecd1145894d00990": ("Therapist", 1),
+    "6a4e4aed3ded7a18126603f6": ("Therapist", 2),
+    "6a4e4b28629dc64c4001967c": ("Therapist", 3),
+    "6a56925b1c30ba5a77c7c518": ("Therapist", 4),
+    # Skier
+    "6a59f3ba06c8949abad30871": ("Skier", 1),
+    "6a5a111de1f417ac80a163e5": ("Skier", 2),
+    "6a5a115181116e807b55f258": ("Skier", 3),
+    "6a5a1192efde11cc7105b18f": ("Skier", 4),
+    # Peacekeeper
+    "6a5ba40fe5c4eaef5610f232": ("Peacekeeper", 1),
+    "6a5ba450a7851e16ce0bde44": ("Peacekeeper", 2),
+    "6a5ba48b8cfd0bddb3d4d2e1": ("Peacekeeper", 3),
+    "6a5ba4c57cbb93b629051591": ("Peacekeeper", 4),
+    # Mechanic
+    "6a3171c927ca9591bf4db1c4": ("Mechanic", 1),
+    "6a3c0fefbea2d2ad581c090b": ("Mechanic", 2),
+    "6a3cf95c6b35530c4a4f532e": ("Mechanic", 3),
+    "6a3d1c0990e9ffe15463e961": ("Mechanic", 4),
+    # Ragman
+    "6a4b339f18db62e03b4f7ded": ("Ragman", 1),
+    "6a4b4e6a30dac4b01af220aa": ("Ragman", 2),
+    "6a4b9c9a60b56d421cceea18": ("Ragman", 3),
+    # Jaeger
+    "6a43a01ccc83aceedd35f09c": ("Jaeger", 1),
+    "6a43a095bfef0cd74c298963": ("Jaeger", 2),
+    "6a43a13633c97d216dfc85de": ("Jaeger", 3),
+    "6a43a16dde81644a7951f31b": ("Jaeger", 4),
+}
+
+
+class IntegrityError(ValueError):
+    """Raised when a TARKOIDE snapshot or catalog fails SHA-256 or schema checks."""
+
+
+@dataclass
+class LoadedSnapshot:
+    source_type: str  # "sync_snapshot" | "local_core"
+    source_path: str
+    snapshot_sha256: str
+    core_sha256: str
+    registro_sha256: str
+    total_events: int
+    cycles: List[Dict[str, Any]]
+    events: List[Dict[str, Any]]
+    receipt: Optional[Dict[str, Any]] = None
+
+
+@dataclass
+class NameCatalog:
+    mode: str  # "regular" | "pvp-season" | "pve"
+    captured_utc: str
+    sha256: str
+    names: Dict[str, str] = field(default_factory=dict)
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest().lower()
+
+
+def sha256_file(path: Path) -> Tuple[str, bytes]:
+    raw = path.read_bytes()
+    return sha256_bytes(raw), raw
+
+
+def _windows_drive_candidates(subpath: str) -> List[Path]:
+    found: List[Path] = []
+    for letter in string.ascii_uppercase:
+        root = Path(f"{letter}:\\")
+        if not root.exists():
+            continue
+        for drive_dir in ("Mi unidad", "My Drive"):
+            candidate = root / drive_dir / subpath
+            if candidate.is_dir():
+                found.append(candidate)
+    return found
+
+
+def find_sync_folder(explicit_path: Optional[str] = None) -> Optional[Path]:
+    """Locate the read-only TarkoideSync folder."""
+    if explicit_path:
+        p = Path(explicit_path)
+        return p if p.is_dir() else None
+
+    env_dir = os.environ.get("TARKOIDE_SYNC_DIR")
+    if env_dir:
+        p = Path(env_dir)
+        if p.is_dir():
+            return p
+
+    candidates = _windows_drive_candidates("TarkoideSync")
+    return candidates[0] if candidates else None
+
+
+def find_core_folder(explicit_path: Optional[str] = None) -> Optional[Path]:
+    """Locate local TarkoideCorePreview folder if present."""
+    if explicit_path:
+        p = Path(explicit_path)
+        return p if p.is_dir() else None
+
+    env_dir = os.environ.get("TARKOIDE_CORE_DIR")
+    if env_dir:
+        p = Path(env_dir)
+        if p.is_dir():
+            return p
+
+    local_app = os.environ.get("LOCALAPPDATA")
+    if local_app:
+        p = Path(local_app) / "TarkoideCorePreview"
+        if p.is_dir():
+            return p
+    return None
+
+
+def default_cache_dir() -> Path:
+    env_cache = os.environ.get("TARKOIDE_AI_CACHE_DIR")
+    if env_cache:
+        return Path(env_cache)
+    local_app = os.environ.get("LOCALAPPDATA")
+    if local_app:
+        return Path(local_app) / "TarkoideAI" / "catalog_cache"
+    return Path.home() / ".cache" / "tarkoide_ai"
+
+
+def _validate_snapshot_doc(doc: Dict[str, Any]) -> None:
+    if not isinstance(doc, dict):
+        raise IntegrityError("Snapshot JSON debe ser un objeto.")
+    if doc.get("Esquema") != 1:
+        raise IntegrityError(f"Esquema de snapshot no soportado: {doc.get('Esquema')!r}")
+    events = doc.get("Eventos")
+    if not isinstance(events, list):
+        raise IntegrityError("Snapshot sin lista de Eventos.")
+    total = doc.get("TotalEventos")
+    if total != len(events):
+        raise IntegrityError(
+            f"Conteo TotalEventos ({total}) no coincide con Eventos ({len(events)})."
+        )
+
+
+def load_snapshot_file(path: Path, sync_folder: Optional[Path] = None) -> LoadedSnapshot:
+    """Load and SHA-256 verify a single tarkoide2-seguimiento-<sha256>.json file."""
+    match = SNAPSHOT_RE.match(path.name)
+    digest, raw = sha256_file(path)
+    if match:
+        expected_hash = match.group(1)
+        if digest != expected_hash:
+            raise IntegrityError(
+                f"SHA-256 invalido para {path.name}: esperado {expected_hash}, calculado {digest}"
+            )
+    doc = json.loads(raw.decode("utf-8-sig"))
+    _validate_snapshot_doc(doc)
+
+    receipt: Optional[Dict[str, Any]] = None
+    folder = sync_folder or path.parent
+    receipt_path = folder / f"tarkoide2-recibo-{digest}.json"
+    if receipt_path.is_file():
+        try:
+            r_doc = json.loads(receipt_path.read_text(encoding="utf-8-sig"))
+            if r_doc.get("SnapshotSHA256") == digest:
+                receipt = r_doc
+        except (OSError, json.JSONDecodeError):
+            receipt = None
+
+    return LoadedSnapshot(
+        source_type="sync_snapshot",
+        source_path=str(path),
+        snapshot_sha256=digest,
+        core_sha256=str(doc.get("CoreSHA256", "")),
+        registro_sha256=str(doc.get("RegistroSHA256", "")),
+        total_events=int(doc["TotalEventos"]),
+        cycles=list(doc.get("Ciclos", [])),
+        events=list(doc["Eventos"]),
+        receipt=receipt,
+    )
+
+
+def load_latest_snapshot(sync_folder: Path) -> LoadedSnapshot:
+    """Find and load the latest verified snapshot in TarkoideSync."""
+    candidates: List[Tuple[int, float, LoadedSnapshot]] = []
+    errors: List[str] = []
+
+    for entry in sorted(sync_folder.iterdir()):
+        if not entry.is_file() or not SNAPSHOT_RE.match(entry.name):
+            continue
+        try:
+            snap = load_snapshot_file(entry, sync_folder=sync_folder)
+            candidates.append((snap.total_events, entry.stat().st_mtime, snap))
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{entry.name}: {exc}")
+
+    if not candidates:
+        detail = "; ".join(errors) if errors else "sin archivos tarkoide2-seguimiento-*.json"
+        raise FileNotFoundError(
+            f"No se encontro ningun snapshot valido en {sync_folder} ({detail})"
+        )
+
+    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return candidates[0][2]
+
+
+def load_name_catalogs(sync_folder: Path) -> Dict[str, NameCatalog]:
+    """Load latest verified tarkoide2-nombres-*.json per mode (parity with Sync2 v16)."""
+    latest: Dict[str, Tuple[str, str, Path]] = {}
+    for entry in sync_folder.iterdir():
+        if not entry.is_file():
+            continue
+        m = NAMES_RE.match(entry.name)
+        if not m:
+            continue
+        mode, utc_stamp, expected_hash = m.group(1), m.group(2), m.group(3)
+        prev = latest.get(mode)
+        if prev is None or utc_stamp > prev[0]:
+            latest[mode] = (utc_stamp, expected_hash, entry)
+
+    catalogs: Dict[str, NameCatalog] = {}
+    for mode, (_, expected_hash, path) in latest.items():
+        digest, raw = sha256_file(path)
+        if digest != expected_hash:
+            raise IntegrityError(
+                f"SHA-256 invalido en catalogo {path.name}: esperado {expected_hash}, calculado {digest}"
+            )
+        doc = json.loads(raw.decode("utf-8-sig"))
+        names: Dict[str, str] = {}
+        for q in doc.get("Misiones", []):
+            qid = q.get("Id")
+            qname = q.get("Nombre")
+            if isinstance(qid, str) and isinstance(qname, str):
+                names[qid] = qname
+        catalogs[mode] = NameCatalog(
+            mode=mode,
+            captured_utc=str(doc.get("CapturadoUTC", "")),
+            sha256=digest,
+            names=names,
+        )
+    return catalogs
+
+
+def _http_get_json(url: str, timeout_seconds: int = 20) -> Any:
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/json",
+            "User-Agent": "TARKOIDE-AI/0.1 (local progress assistant)",
+        },
+        method="GET",
+    )
+    with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _extract_dict_map(doc: Any) -> Dict[str, str]:
+    if not isinstance(doc, dict):
+        return {}
+    for candidate in (doc.get("data"), doc.get("translations"), doc):
+        if isinstance(candidate, dict):
+            result = {k: v for k, v in candidate.items() if isinstance(v, str)}
+            if result:
+                return result
+    return {}
+
+
+def _extract_collection(doc: Any, key: str) -> List[Dict[str, Any]]:
+    if isinstance(doc, list):
+        return [x for x in doc if isinstance(x, dict)]
+    if not isinstance(doc, dict):
+        return []
+    for candidate in (
+        (doc.get("data") or {}).get(key) if isinstance(doc.get("data"), dict) else None,
+        doc.get(key),
+        doc.get("data"),
+    ):
+        if isinstance(candidate, list):
+            return [x for x in candidate if isinstance(x, dict)]
+        if isinstance(candidate, dict):
+            vals = [v for v in candidate.values() if isinstance(v, dict)]
+            if vals and all(isinstance(v.get("id"), str) for v in vals[:5]):
+                return vals
+    return []
+
+
+def _resolve_text(raw: Any, obj_id: str, translations: Dict[str, str], fallback: str = "") -> str:
+    key = str(raw or "")
+    if key and key in translations and translations[key]:
+        return translations[key]
+    for alt in (f"{obj_id} name", f"{obj_id} Name", obj_id):
+        if alt in translations and translations[alt]:
+            return translations[alt]
+    if key and not re.match(r"^[0-9a-f]{24}(\s.*)?$", key) and key != obj_id:
+        return key
+    return fallback or obj_id
+
+
+def _ref_id(val: Any) -> str:
+    if isinstance(val, str):
+        return val
+    if isinstance(val, dict) and isinstance(val.get("id"), str):
+        return val["id"]
+    return ""
+
+
+def propagate_same_trader_ll(tasks_by_id: Dict[str, Dict[str, Any]]) -> None:
+    """Propagate minimum trader Loyalty Level across same-trader prerequisite chains.
+
+    In EFT, Part 2/4/6 of a quest chain rarely repeats the trader's LL requirement
+    because completing Part 1/3/5 already required reaching that LL.
+    """
+    def _trader_key(task: Dict[str, Any]) -> str:
+        tr = task.get("trader") or {}
+        if isinstance(tr, dict):
+            return str(tr.get("id") or tr.get("name") or "").strip().lower()
+        return str(tr or "").strip().lower()
+
+    def _effective_ll_for(qid: str, target_trader: str, seen: set[str]) -> int:
+        if qid in seen:
+            return 1
+        seen.add(qid)
+        task = tasks_by_id.get(qid)
+        if not task:
+            return 1
+        best = int(task.get("traderLevel") or 1) if _trader_key(task) == target_trader else 1
+        for req in task.get("taskRequirements") or []:
+            pid = str(req.get("task_id") or "")
+            if pid and pid in tasks_by_id:
+                anc = _effective_ll_for(pid, target_trader, seen)
+                if anc > best:
+                    best = anc
+        return best
+
+    computed: Dict[str, int] = {}
+    for qid, task in tasks_by_id.items():
+        tk = _trader_key(task)
+        if not tk:
+            continue
+        computed[qid] = _effective_ll_for(qid, tk, set())
+
+    for qid, eff_ll in computed.items():
+        if eff_ll > int(tasks_by_id[qid].get("traderLevel") or 1):
+            tasks_by_id[qid]["traderLevel"] = eff_ll
+
+
+def fetch_tarkov_dev_catalog(
+    game_mode: str = "regular",
+    cache_dir: Optional[Path] = None,
+    refresh: bool = False,
+    ttl_seconds: int = 86400,
+    timeout_seconds: int = 25,
+) -> Dict[str, Dict[str, Any]]:
+    """Fetch and cache public quest metadata from https://json.tarkov.dev/<mode>/.
+
+    Exact parity with Agent2 v16 modes: 'regular', 'pvp-season', 'pve'.
+    Returns a normalized mapping `{task_id: task_dict}` or `{}` if offline and no cache exists.
+    """
+    norm_mode = game_mode.lower()
+    if norm_mode not in ("regular", "pvp-season", "pve"):
+        norm_mode = "pvp-season" if "season" in norm_mode else ("pve" if "pve" in norm_mode else "regular")
+
+    cdir = cache_dir or default_cache_dir()
+    cache_file = cdir / f"tarkovdev_tasks_{norm_mode}.json"
+
+    if not refresh and cache_file.is_file():
+        age = time.time() - cache_file.stat().st_mtime
+        if age < ttl_seconds:
+            try:
+                cached = json.loads(cache_file.read_text(encoding="utf-8"))
+                if isinstance(cached, dict) and isinstance(cached.get("tasks"), dict):
+                    return cached["tasks"]
+            except (OSError, json.JSONDecodeError):
+                pass
+
+    try:
+        base = f"{TARKOV_DEV_JSON_BASE}/{norm_mode}"
+        tasks_doc = _http_get_json(f"{base}/tasks", timeout_seconds)
+        tasks_en = _extract_dict_map(_http_get_json(f"{base}/tasks_en", timeout_seconds))
+        traders_doc = _http_get_json(f"{base}/traders", timeout_seconds)
+        traders_en = _extract_dict_map(_http_get_json(f"{base}/traders_en", timeout_seconds))
+        maps_doc = _http_get_json(f"{base}/maps", timeout_seconds)
+        maps_en = _extract_dict_map(_http_get_json(f"{base}/maps_en", timeout_seconds))
+        try:
+            items_en = _extract_dict_map(_http_get_json(f"{base}/items_en", timeout_seconds))
+        except Exception:  # noqa: BLE001
+            items_en = {}
+
+        traders: Dict[str, str] = {}
+        for tr in _extract_collection(traders_doc, "traders"):
+            tid = str(tr.get("id", ""))
+            if tid:
+                traders[tid] = _resolve_text(tr.get("name"), tid, traders_en, str(tr.get("normalizedName", "")))
+
+        maps: Dict[str, str] = {}
+        for mp in _extract_collection(maps_doc, "maps"):
+            mid = str(mp.get("id", ""))
+            if mid:
+                maps[mid] = _resolve_text(mp.get("name"), mid, maps_en, str(mp.get("normalizedName", "")))
+
+        tasks_by_id: Dict[str, Dict[str, Any]] = {}
+        for t in _extract_collection(tasks_doc, "tasks"):
+            qid = str(t.get("id", ""))
+            if not qid:
+                continue
+            tr_id = _ref_id(t.get("trader"))
+            map_id = _ref_id(t.get("map"))
+            norm_objs: List[Dict[str, Any]] = []
+            for o in t.get("objectives") or []:
+                if not isinstance(o, dict):
+                    continue
+                oid = str(o.get("id", ""))
+                desc = _resolve_text(o.get("description"), oid, tasks_en, "")
+                obj_map_ids: List[str] = []
+                for ref in (
+                    list(o.get("maps") or [])
+                    + [z.get("map") for z in (o.get("zones") or []) if isinstance(z, dict)]
+                    + [pl.get("map") for pl in (o.get("possibleLocations") or []) if isinstance(pl, dict)]
+                ):
+                    mid = _ref_id(ref)
+                    if mid and mid not in obj_map_ids:
+                        obj_map_ids.append(mid)
+                obj_maps = [{"id": mid, "name": maps.get(mid, mid)} for mid in obj_map_ids]
+
+                norm_items: List[Dict[str, Any]] = []
+                for it_ref in o.get("items") or []:
+                    iid = _ref_id(it_ref)
+                    if iid:
+                        iname = _resolve_text(f"{iid} Name", iid, items_en, iid)
+                        ishort = items_en.get(f"{iid} ShortName", iname)
+                        norm_items.append({"id": iid, "name": iname, "shortName": ishort})
+
+                norm_objs.append(
+                    {
+                        "id": oid,
+                        "type": str(o.get("type", "")),
+                        "description": desc,
+                        "optional": bool(o.get("optional", False)),
+                        "count": o.get("count"),
+                        "foundInRaid": o.get("foundInRaid"),
+                        "maps": obj_maps,
+                        "items": norm_items,
+                    }
+                )
+
+            req_tasks: List[Dict[str, Any]] = []
+            for req in t.get("taskRequirements") or []:
+                if not isinstance(req, dict):
+                    continue
+                req_id = _ref_id(req.get("task"))
+                if req_id:
+                    req_tasks.append(
+                        {
+                            "task_id": req_id,
+                            "status": list(req.get("status") or []),
+                        }
+                    )
+
+            finish_rewards = t.get("finishRewards") or {}
+            trader_standing_rewards: List[Dict[str, Any]] = []
+            for st in finish_rewards.get("traderStanding") or []:
+                if isinstance(st, dict):
+                    stid = _ref_id(st.get("trader"))
+                    trader_standing_rewards.append(
+                        {
+                            "trader": traders.get(stid, stid),
+                            "standing": st.get("standing", 0),
+                        }
+                    )
+            trader_unlocks = [
+                traders.get(_ref_id(u), _ref_id(u))
+                for u in (finish_rewards.get("traderUnlock") or [])
+                if _ref_id(u)
+            ]
+
+            # Required trader loyalty level (LL1..LL4) + human-readable unlock requirements
+            trader_level = 1
+            extra_requirements: List[str] = []
+            for treq in t.get("traderRequirements") or []:
+                if not isinstance(treq, dict):
+                    continue
+                rtype = str(treq.get("requirementType") or "").lower()
+                req_tr_id = _ref_id(treq.get("trader"))
+                req_tr_name = traders.get(req_tr_id, req_tr_id)
+                if rtype == "level":
+                    val = int(treq.get("value") or 1)
+                    if not tr_id or not req_tr_id or req_tr_id == tr_id:
+                        trader_level = max(trader_level, val)
+                    else:
+                        extra_requirements.append(f"{req_tr_name} LL{val}")
+                elif rtype == "reputation":
+                    cmp_op = str(treq.get("compareMethod") or ">=")
+                    extra_requirements.append(f"Reputación {req_tr_name} {cmp_op} {treq.get('value')}")
+
+            for oreq in t.get("otherRequirements") or []:
+                if not isinstance(oreq, dict):
+                    continue
+                otype = str(oreq.get("type") or "")
+                if otype == "globalVariable":
+                    vid = str(oreq.get("variableId") or "")
+                    val = int(oreq.get("value") or 1)
+                    mapped = EFT_GLOBAL_VAR_LL.get(vid)
+                    if mapped:
+                        m_trader, m_ll = mapped
+                        if not tr_id or traders.get(tr_id, tr_id) == m_trader:
+                            trader_level = max(trader_level, m_ll)
+                        plural = "misión" if val == 1 else "misiones"
+                        extra_requirements.append(
+                            f"Completar {val} {plural} LL{m_ll} de {m_trader}"
+                        )
+                elif otype == "dialogue":
+                    d_traders = [traders.get(str(x), str(x)) for x in (oreq.get("traders") or [])]
+                    if d_traders:
+                        extra_requirements.append(f"Diálogo con {', '.join(d_traders)}")
+
+            if t.get("requiredPrestige"):
+                extra_requirements.append(f"Prestigio {t.get('requiredPrestige')}")
+
+            reward_items: List[Dict[str, Any]] = []
+            for rit in finish_rewards.get("items") or []:
+                if not isinstance(rit, dict):
+                    continue
+                iid = _ref_id(rit.get("item"))
+                if iid:
+                    iname = _resolve_text(f"{iid} Name", iid, items_en, iid)
+                    reward_items.append({"id": iid, "name": iname, "count": rit.get("count", 1)})
+
+            offer_unlocks: List[Dict[str, Any]] = []
+            for ou in finish_rewards.get("offerUnlock") or []:
+                if not isinstance(ou, dict):
+                    continue
+                iid = _ref_id(ou.get("item"))
+                if iid:
+                    iname = _resolve_text(f"{iid} Name", iid, items_en, iid)
+                    ou_tr = _ref_id(ou.get("trader"))
+                    offer_unlocks.append(
+                        {
+                            "id": iid,
+                            "name": iname,
+                            "level": int(ou.get("level") or 1),
+                            "trader": traders.get(ou_tr, ou_tr),
+                        }
+                    )
+
+            craft_unlocks: List[Dict[str, Any]] = []
+            for cu in finish_rewards.get("craftUnlock") or []:
+                if not isinstance(cu, dict):
+                    continue
+                iid = _ref_id(cu.get("item"))
+                if iid:
+                    iname = _resolve_text(f"{iid} Name", iid, items_en, iid)
+                    craft_unlocks.append(
+                        {
+                            "id": iid,
+                            "name": iname,
+                            "level": int(cu.get("level") or 1),
+                            "count": int(cu.get("count") or 1),
+                        }
+                    )
+
+            tasks_by_id[qid] = {
+                "id": qid,
+                "name": _resolve_text(t.get("name"), qid, tasks_en, str(t.get("normalizedName", ""))),
+                "normalizedName": str(t.get("normalizedName", "")),
+                "minPlayerLevel": t.get("minPlayerLevel"),
+                "traderLevel": trader_level,
+                "extraRequirements": extra_requirements,
+                "experience": t.get("experience"),
+                "kappaRequired": t.get("kappaRequired"),
+                "lightkeeperRequired": t.get("lightkeeperRequired"),
+                "wikiLink": str(t.get("wikiLink") or ""),
+                "trader": {"id": tr_id, "name": traders.get(tr_id, tr_id or "Desconocido")},
+                "map": {"id": map_id, "name": maps.get(map_id, map_id)} if map_id else None,
+                "taskRequirements": req_tasks,
+                "traderStandingRewards": trader_standing_rewards,
+                "traderUnlocks": trader_unlocks,
+                "rewardItems": reward_items,
+                "offerUnlocks": offer_unlocks,
+                "craftUnlocks": craft_unlocks,
+                "objectives": norm_objs,
+            }
+
+        if tasks_by_id:
+            propagate_same_trader_ll(tasks_by_id)
+            try:
+                cdir.mkdir(parents=True, exist_ok=True)
+                cache_file.write_text(
+                    json.dumps(
+                        {
+                            "source": TARKOV_DEV_JSON_BASE,
+                            "gameMode": norm_mode,
+                            "fetchedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                            "count": len(tasks_by_id),
+                            "tasks": tasks_by_id,
+                        },
+                        ensure_ascii=False,
+                    ),
+                    encoding="utf-8",
+                )
+            except OSError:
+                pass
+            return tasks_by_id
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
+        if cache_file.is_file():
+            try:
+                cached = json.loads(cache_file.read_text(encoding="utf-8"))
+                if isinstance(cached, dict) and isinstance(cached.get("tasks"), dict):
+                    return cached["tasks"]
+            except (OSError, json.JSONDecodeError):
+                pass
+
+    return {}
+
+
+def load_cloud_cache_snapshot(cache_path: Path) -> Optional[LoadedSnapshot]:
+    """Load read-through cloud_cache.json written by direct Google Sheets API v4 sync."""
+    if not cache_path.is_file():
+        return None
+    try:
+        raw = cache_path.read_bytes()
+        doc = json.loads(raw.decode("utf-8-sig"))
+        events = doc.get("Eventos")
+        if not isinstance(events, list):
+            return None
+        digest = sha256_bytes(raw)
+        return LoadedSnapshot(
+            source_type="google_sheets_cache",
+            source_path=str(doc.get("SourcePath") or cache_path),
+            snapshot_sha256=digest,
+            core_sha256=str(doc.get("CoreSHA256") or digest),
+            registro_sha256=str(doc.get("RegistroSHA256") or digest),
+            total_events=len(events),
+            cycles=list(doc.get("Ciclos") or []),
+            events=events,
+            receipt=doc.get("Receipt"),
+        )
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def load_rich_catalog_cached_only(
+    game_mode: str = "regular",
+    cache_dir: Optional[Path] = None,
+) -> Dict[str, Dict[str, Any]]:
+    """Load cached json.tarkov.dev catalog without making network requests."""
+    norm_mode = game_mode.lower()
+    if norm_mode not in ("regular", "pvp-season", "pve"):
+        norm_mode = "pvp-season" if "season" in norm_mode else ("pve" if "pve" in norm_mode else "regular")
+    cdir = cache_dir or default_cache_dir()
+    cache_file = cdir / f"tarkovdev_tasks_{norm_mode}.json"
+    if cache_file.is_file():
+        try:
+            cached = json.loads(cache_file.read_text(encoding="utf-8"))
+            if isinstance(cached, dict) and isinstance(cached.get("tasks"), dict):
+                return cached["tasks"]
+        except (OSError, json.JSONDecodeError):
+            pass
+    return {}

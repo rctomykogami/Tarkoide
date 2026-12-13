@@ -1,0 +1,391 @@
+"""Unified TARKOIDE Desktop 2.0 Application Entrypoint (System Tray + Gateway + Multi-PC + MCP).
+
+Supports three execution modes from a single `Tarkoide.exe` binary (no Python needed on user PC):
+1. Default (`Tarkoide.exe`):
+   - Enforces single-instance Windows Mutex (`Local\\TarkoideDesktopV2`).
+   - Starts localhost Universal AI Gateway (`127.0.0.1:8742`: Desktop UI + REST + OpenAPI + MCP HTTP).
+   - Starts background Multi-PC watcher thread.
+   - Opens native frameless Desktop window (unless `--minimized` is passed).
+   - Runs lightweight Windows System Tray icon (`pystray`) with quick menu & Startup toggle.
+2. MCP stdio mode (`Tarkoide.exe --mcp`):
+   - Runs standard MCP JSON-RPC 2.0 over stdin/stdout so ANY AI client can connect directly
+     to `Tarkoide.exe --mcp` without installing Python.
+3. CLI mode (`Tarkoide.exe --cli <subcommand> ...`):
+   - Delegates to `tarkoide_ai.cli.main(...)`.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import os
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+import webbrowser
+from pathlib import Path
+from typing import Dict, List, Optional
+
+from . import APP_NAME, __version__
+from .config import load_config
+from .http_api import create_http_server
+from .mcp_server import run_stdio_server
+from .multi_pc import default_ai_exports_dir, run_multi_pc_cycle
+
+try:
+    import winreg  # type: ignore[import-not-found]
+except ImportError:
+    winreg = None
+
+MUTEX_NAME = r"Local\TarkoideDesktopV2"
+STARTUP_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
+STARTUP_VALUE_NAME = "TarkoideDesktop"
+
+
+def get_bundle_root() -> Path:
+    """Return project root (from source) or PyInstaller `_MEIPASS` extraction root."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        return Path(meipass)
+    return Path(__file__).resolve().parent.parent
+
+
+def get_startup_command() -> str:
+    """Compute exact command registered for Windows user-login auto-start."""
+    if getattr(sys, "frozen", False):
+        return f'"{sys.executable}" --minimized'
+    root = get_bundle_root()
+    script = root / "scripts" / "launch-tarkoide-tray.ps1"
+    return (
+        f'powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass '
+        f'-File "{script}" -Minimizado'
+    )
+
+
+def is_windows_startup_enabled() -> bool:
+    if winreg is None:
+        return False
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, STARTUP_REG_PATH, 0, winreg.KEY_READ) as key:
+            val, _ = winreg.QueryValueEx(key, STARTUP_VALUE_NAME)
+            return bool(str(val).strip())
+    except OSError:
+        return False
+
+
+def set_windows_startup(enabled: bool) -> bool:
+    if winreg is None:
+        return False
+    with winreg.OpenKey(
+        winreg.HKEY_CURRENT_USER, STARTUP_REG_PATH, 0, winreg.KEY_SET_VALUE
+    ) as key:
+        if enabled:
+            winreg.SetValueEx(key, STARTUP_VALUE_NAME, 0, winreg.REG_SZ, get_startup_command())
+        else:
+            try:
+                winreg.DeleteValue(key, STARTUP_VALUE_NAME)
+            except FileNotFoundError:
+                pass
+    return is_windows_startup_enabled()
+
+
+def open_desktop_window(url: str) -> Optional[subprocess.Popen]:
+    """Open TARKOIDE Desktop UI in a compact native Edge app window with its own profile."""
+    from .config import default_app_data_dir
+
+    app_profile = default_app_data_dir() / "app_window"
+    app_profile.mkdir(parents=True, exist_ok=True)
+    edge_candidates = [
+        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
+        / "Microsoft"
+        / "Edge"
+        / "Application"
+        / "msedge.exe",
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+        / "Microsoft"
+        / "Edge"
+        / "Application"
+        / "msedge.exe",
+    ]
+    for edge in edge_candidates:
+        if edge.is_file():
+            try:
+                return subprocess.Popen(
+                    [
+                        str(edge),
+                        f"--app={url}",
+                        f"--user-data-dir={app_profile}",
+                        "--window-size=1080,720",
+                        "--window-position=140,60",
+                        "--no-first-run",
+                        "--no-default-browser-check",
+                    ],
+                    close_fds=True,
+                )
+            except OSError:
+                break
+    webbrowser.open(url)
+    return None
+
+
+def create_tactical_icon_image(size: int = 64):
+    """Generate TARKOIDE tactical dark-olive & sand 'T' icon image with Pillow."""
+    from PIL import Image, ImageDraw
+
+    img = Image.new("RGBA", (size, size), (18, 20, 19, 255))
+    draw = ImageDraw.Draw(img)
+    pad = max(3, size // 14)
+    # Tactical olive border
+    draw.rounded_rectangle(
+        [pad, pad, size - pad - 1, size - pad - 1],
+        radius=max(6, size // 6),
+        fill=(26, 31, 27, 255),
+        outline=(199, 180, 135, 255),
+        width=max(2, size // 20),
+    )
+    # Bold tactical 'T' glyph in sand gold
+    top_y = int(size * 0.25)
+    bar_h = max(4, int(size * 0.14))
+    left_x = int(size * 0.22)
+    right_x = int(size * 0.78)
+    draw.rectangle([left_x, top_y, right_x, top_y + bar_h], fill=(199, 180, 135, 255))
+    stem_w = max(5, int(size * 0.16))
+    cx = size // 2
+    draw.rectangle(
+        [cx - stem_w // 2, top_y + bar_h, cx + stem_w // 2, int(size * 0.78)],
+        fill=(127, 182, 107, 255),
+    )
+    return img
+
+
+def _acquire_single_instance_mutex():
+    """Return Windows Mutex handle if first instance, or None if another instance is active."""
+    if os.name != "nt":
+        return object()
+    kernel32 = ctypes.windll.kernel32
+    handle = kernel32.CreateMutexW(None, False, MUTEX_NAME)
+    if not handle:
+        return None
+    last_err = kernel32.GetLastError()
+    ERROR_ALREADY_EXISTS = 183
+    if last_err == ERROR_ALREADY_EXISTS:
+        kernel32.CloseHandle(handle)
+        return None
+    return handle
+
+
+def _release_mutex(handle) -> None:
+    if os.name == "nt" and isinstance(handle, int) and handle:
+        try:
+            ctypes.windll.kernel32.CloseHandle(handle)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _wait_for_health(url: str, timeout_s: float = 5.0) -> bool:
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(f"{url}/health", timeout=1) as resp:
+                if resp.status == 200:
+                    return True
+        except Exception:  # noqa: BLE001
+            time.sleep(0.15)
+    return False
+
+
+def run_desktop_tray_app(
+    minimized: bool = False,
+    port_override: Optional[int] = None,
+    use_tray: Optional[bool] = None,
+) -> int:
+    cfg = load_config()
+    port = int(port_override or cfg.api_port or 8742)
+    url = f"http://127.0.0.1:{port}"
+    tray_enabled = bool(cfg.minimize_to_tray) if use_tray is None else bool(use_tray)
+    if minimized:
+        tray_enabled = True
+
+    mutex = _acquire_single_instance_mutex()
+    if mutex is None:
+        # Already running — simply open/focus the Desktop window!
+        if not minimized:
+            open_desktop_window(url)
+        return 0
+
+    stop_event = threading.Event()
+    shutdown_timer_lock = threading.Lock()
+    shutdown_timer: Dict[str, Optional[threading.Timer]] = {"t": None}
+
+    def _cancel_pending_shutdown() -> None:
+        with shutdown_timer_lock:
+            t = shutdown_timer["t"]
+            if t is not None:
+                t.cancel()
+                shutdown_timer["t"] = None
+
+    def _schedule_shutdown_on_close() -> None:
+        if tray_enabled:
+            return
+        with shutdown_timer_lock:
+            if shutdown_timer["t"] is not None:
+                shutdown_timer["t"].cancel()
+            # Wait 1.8s so F5 refresh cancels shutdown cleanly, while closing X exits TARKOIDE completely
+            t = threading.Timer(1.8, stop_event.set)
+            t.daemon = True
+            shutdown_timer["t"] = t
+            t.start()
+
+    httpd = create_http_server(
+        host="127.0.0.1",
+        port=port,
+        sync_dir=cfg.sync_dir or None,
+        logs_dir=cfg.logs_dir or None,
+        on_window_closed=_schedule_shutdown_on_close,
+        on_window_active=_cancel_pending_shutdown,
+    )
+    server_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    server_thread.start()
+
+    def _watcher_loop() -> None:
+        while not stop_event.is_set():
+            try:
+                live_cfg = load_config()
+                run_multi_pc_cycle(
+                    logs_dir=live_cfg.logs_dir or None,
+                    sync_dir=live_cfg.sync_dir or None,
+                    publish=bool(live_cfg.auto_publish_sync),
+                    export_dir=default_ai_exports_dir(),
+                    write_status=True,
+                )
+                interval = max(15, int(live_cfg.watch_interval_seconds or 60))
+            except Exception:  # noqa: BLE001
+                interval = 60
+            stop_event.wait(interval)
+
+    watcher_thread = threading.Thread(target=_watcher_loop, daemon=True)
+    watcher_thread.start()
+
+    _wait_for_health(url, timeout_s=5.0)
+    win_proc = None
+    if not minimized:
+        win_proc = open_desktop_window(url)
+
+    try:
+        if not tray_enabled:
+            # Close cleanly when the TARKOIDE window is closed (no lingering system tray icon)
+            if win_proc is not None:
+                launched_at = time.time()
+
+                def _watch_edge_proc() -> None:
+                    try:
+                        win_proc.wait()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    # Only treat process exit as window close if Edge owned the window (> 3s);
+                    # quick handoffs (< 3s) are handled cleanly by the pagehide beacon.
+                    if (time.time() - launched_at) >= 3.0:
+                        time.sleep(0.5)
+                        if shutdown_timer["t"] is None:
+                            _schedule_shutdown_on_close()
+
+                threading.Thread(target=_watch_edge_proc, daemon=True).start()
+            while not stop_event.is_set():
+                time.sleep(0.25)
+        else:
+            import pystray
+
+            def _on_open(icon, item) -> None:
+                open_desktop_window(url)
+
+            def _on_sync(icon, item) -> None:
+                def _do() -> None:
+                    try:
+                        live_cfg = load_config()
+                        st = run_multi_pc_cycle(
+                            logs_dir=live_cfg.logs_dir or None,
+                            sync_dir=live_cfg.sync_dir or None,
+                            publish=bool(live_cfg.auto_publish_sync),
+                            export_dir=default_ai_exports_dir(),
+                            write_status=True,
+                        )
+                        icon.notify(
+                            f"Eventos nube: {st.cloud_total_events} | Pendientes PC: {st.unsynced_local_events}",
+                            "TARKOIDE Sincronizado",
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        icon.notify(str(exc)[:180], "TARKOIDE Error Sync")
+
+                threading.Thread(target=_do, daemon=True).start()
+
+            def _on_open_exports(icon, item) -> None:
+                exp = default_ai_exports_dir()
+                exp.mkdir(parents=True, exist_ok=True)
+                if os.name == "nt":
+                    os.startfile(str(exp))  # type: ignore[attr-defined]
+
+            def _on_toggle_startup(icon, item) -> None:
+                set_windows_startup(not is_windows_startup_enabled())
+
+            def _on_exit(icon, item) -> None:
+                stop_event.set()
+                icon.stop()
+
+            menu = pystray.Menu(
+                pystray.MenuItem("Abrir TARKOIDE", _on_open, default=True),
+                pystray.MenuItem("Sincronizar ahora", _on_sync),
+                pystray.MenuItem("Abrir exportes IA (MD/JSON/CSV)", _on_open_exports),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem(
+                    "Iniciar con Windows",
+                    _on_toggle_startup,
+                    checked=lambda item: is_windows_startup_enabled(),
+                ),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem("Salir", _on_exit),
+            )
+            tray = pystray.Icon(
+                "tarkoide",
+                create_tactical_icon_image(64),
+                f"{APP_NAME} v{__version__} — En ejecución",
+                menu,
+            )
+            tray.run()
+    except (ImportError, KeyboardInterrupt):
+        stop_event.set()
+    finally:
+        _cancel_pending_shutdown()
+        stop_event.set()
+        httpd.shutdown()
+        httpd.server_close()
+        _release_mutex(mutex)
+
+    return 0
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+
+    if "--mcp" in args:
+        cfg = load_config()
+        run_stdio_server(sync_dir=cfg.sync_dir or None)
+        return 0
+
+    if args and args[0] == "--cli":
+        from .cli import main as cli_main
+
+        return cli_main(args[1:])
+
+    minimized = "--minimized" in args
+    port_override: Optional[int] = None
+    if "--port" in args:
+        idx = args.index("--port")
+        if idx + 1 < len(args):
+            port_override = int(args[idx + 1])
+
+    return run_desktop_tray_app(minimized=minimized, port_override=port_override)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
