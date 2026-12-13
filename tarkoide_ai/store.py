@@ -462,6 +462,58 @@ def fetch_tarkov_dev_catalog(
                         ishort = items_en.get(f"{iid} ShortName", iname)
                         norm_items.append({"id": iid, "name": iname, "shortName": ishort})
 
+                marker_item: Optional[Dict[str, str]] = None
+                m_iid = _ref_id(o.get("markerItem"))
+                if m_iid:
+                    m_name = _resolve_text(f"{m_iid} Name", m_iid, items_en, m_iid)
+                    marker_item = {
+                        "id": m_iid,
+                        "name": m_name,
+                        "shortName": items_en.get(f"{m_iid} ShortName", m_name),
+                    }
+
+                req_key_groups: List[List[Dict[str, str]]] = []
+                for grp in o.get("requiredKeys") or []:
+                    if not isinstance(grp, list):
+                        grp = [grp]
+                    resolved_grp: List[Dict[str, str]] = []
+                    for kref in grp:
+                        kid = _ref_id(kref)
+                        if kid:
+                            kname = _resolve_text(f"{kid} Name", kid, items_en, kid)
+                            resolved_grp.append(
+                                {
+                                    "id": kid,
+                                    "name": kname,
+                                    "shortName": items_en.get(f"{kid} ShortName", kname),
+                                }
+                            )
+                    if resolved_grp:
+                        req_key_groups.append(resolved_grp)
+
+                wearing_items: List[str] = []
+                for wgrp in o.get("wearing") or []:
+                    wlist = wgrp if isinstance(wgrp, list) else [wgrp]
+                    for wref in wlist:
+                        wid = _ref_id(wref)
+                        wname = (
+                            str(wref.get("name") or "")
+                            if isinstance(wref, dict) and wref.get("name")
+                            else (_resolve_text(f"{wid} Name", wid, items_en, "") if wid else "")
+                        )
+                        if wname and wname not in wearing_items:
+                            wearing_items.append(wname)
+
+                weapon_items: List[str] = []
+                for wref in o.get("usingWeapon") or []:
+                    wid = _ref_id(wref)
+                    if wid:
+                        wname = items_en.get(f"{wid} ShortName") or _resolve_text(
+                            f"{wid} Name", wid, items_en, ""
+                        )
+                        if wname and wname not in weapon_items:
+                            weapon_items.append(wname)
+
                 norm_objs.append(
                     {
                         "id": oid,
@@ -472,6 +524,13 @@ def fetch_tarkov_dev_catalog(
                         "foundInRaid": o.get("foundInRaid"),
                         "maps": obj_maps,
                         "items": norm_items,
+                        "markerItem": marker_item,
+                        "requiredKeys": req_key_groups,
+                        "wearing": wearing_items[:12],
+                        "usingWeapon": weapon_items[:12],
+                        "usingWeaponCount": len(weapon_items),
+                        "timeFromHour": o.get("timeFromHour"),
+                        "timeUntilHour": o.get("timeUntilHour"),
                     }
                 )
 
@@ -594,6 +653,7 @@ def fetch_tarkov_dev_catalog(
                 "id": qid,
                 "name": _resolve_text(t.get("name"), qid, tasks_en, str(t.get("normalizedName", ""))),
                 "normalizedName": str(t.get("normalizedName", "")),
+                "factionName": str(t.get("factionName") or "Any"),
                 "minPlayerLevel": t.get("minPlayerLevel"),
                 "traderLevel": trader_level,
                 "extraRequirements": extra_requirements,

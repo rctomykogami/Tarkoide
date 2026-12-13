@@ -456,7 +456,7 @@ class TarkoideConsolidator:
         mode: str = "PvpSeason",
         map_name: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Group active quests by map to maximize objectives per raid."""
+        """Group active quests by map and compute a tactical Pre-Raid Checklist per map."""
         active = [
             q
             for q in self._quests
@@ -465,35 +465,163 @@ class TarkoideConsolidator:
         by_map: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
         any_map: List[Dict[str, Any]] = []
 
+        # Per-map Pre-Raid tactical aggregators
+        map_keys: Dict[str, Dict[str, Dict[str, Any]]] = defaultdict(dict)
+        map_bring: Dict[str, Dict[str, Dict[str, Any]]] = defaultdict(dict)
+        map_gear: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+
+        def _extract_obj_tactical(
+            raw_obj: Dict[str, Any], target_m: str, q_name: str, q_trader: str
+        ) -> Dict[str, Any]:
+            desc = str(raw_obj.get("description") or "")
+            otype = str(raw_obj.get("type") or "")
+            opt = bool(raw_obj.get("optional", False))
+            cnt = int(raw_obj.get("count") or 1) if raw_obj.get("count") is not None else None
+            fir = bool(raw_obj.get("foundInRaid", raw_obj.get("found_in_raid", False)))
+            obj_maps = [
+                str(mp.get("name")) if isinstance(mp, dict) else str(mp)
+                for mp in (raw_obj.get("maps") or [])
+                if (mp.get("name") if isinstance(mp, dict) else mp)
+            ]
+
+            obj_keys_labels: List[str] = []
+            obj_marker_label = ""
+            obj_plant_labels: List[str] = []
+
+            if not opt and target_m:
+                # 1. Required keys
+                for grp in raw_obj.get("requiredKeys") or []:
+                    if not isinstance(grp, list):
+                        grp = [grp]
+                    knames = [
+                        str(k.get("name") or k.get("shortName") or "")
+                        for k in grp
+                        if isinstance(k, dict) and (k.get("name") or k.get("shortName"))
+                    ]
+                    if knames:
+                        klabel = " / ".join(dict.fromkeys(knames))
+                        if klabel not in obj_keys_labels:
+                            obj_keys_labels.append(klabel)
+                        slot = map_keys[target_m].setdefault(
+                            klabel, {"key_name": klabel, "quests": []}
+                        )
+                        if q_name not in slot["quests"]:
+                            slot["quests"].append(q_name)
+
+                # 2. Marker items (MS2000 Marker, Signal Jammer, Wi-Fi Camera)
+                mk = raw_obj.get("markerItem")
+                if isinstance(mk, dict) and mk.get("name"):
+                    mname = str(mk["name"])
+                    mqty = int(raw_obj.get("count") or 1)
+                    obj_marker_label = f"{mname} x{mqty}" if mqty > 1 else mname
+                    bslot = map_bring[target_m].setdefault(
+                        mname, {"item_name": mname, "count": 0, "kind": "Marcador", "quests": []}
+                    )
+                    bslot["count"] += mqty
+                    if q_name not in bslot["quests"]:
+                        bslot["quests"].append(q_name)
+
+                # 3. Plant items (bring into raid & stash)
+                if otype == "plantItem":
+                    pitems = raw_obj.get("items") or []
+                    pqty = int(raw_obj.get("count") or 1)
+                    if len(pitems) == 1 and isinstance(pitems[0], dict) and pitems[0].get("name"):
+                        pname = str(pitems[0]["name"])
+                        obj_plant_labels.append(f"{pname} x{pqty}" if pqty > 1 else pname)
+                        bslot = map_bring[target_m].setdefault(
+                            pname, {"item_name": pname, "count": 0, "kind": "Plantar", "quests": []}
+                        )
+                        bslot["count"] += pqty
+                        if q_name not in bslot["quests"]:
+                            bslot["quests"].append(q_name)
+
+                # 4. Gear, Weapon & Time-of-day requirements
+                wearing = [str(w) for w in (raw_obj.get("wearing") or []) if w]
+                weapons = [str(w) for w in (raw_obj.get("usingWeapon") or []) if w]
+                w_total = int(raw_obj.get("usingWeaponCount") or len(weapons))
+                t_from = raw_obj.get("timeFromHour")
+                t_until = raw_obj.get("timeUntilHour")
+                gear_parts: List[str] = []
+                if wearing:
+                    shown_w = wearing[:3]
+                    extra_w = f" (+{len(wearing) - 3})" if len(wearing) > 3 else ""
+                    gear_parts.append(f"Vestir: {', '.join(shown_w)}{extra_w}")
+                if weapons:
+                    shown_g = weapons[:3]
+                    extra_g = f" (+{w_total - 3} armas)" if w_total > 3 else ""
+                    gear_parts.append(f"Arma: {', '.join(shown_g)}{extra_g}")
+                if t_from is not None and t_until is not None and int(t_from) != int(t_until):
+                    gear_parts.append(f"Horario: {int(t_from):02d}:00–{int(t_until):02d}:00")
+                if gear_parts:
+                    req_txt = " · ".join(gear_parts)
+                    rec = {"quest_name": q_name, "trader": q_trader, "requirement": req_txt}
+                    if rec not in map_gear[target_m]:
+                        map_gear[target_m].append(rec)
+
+            return {
+                "description": desc,
+                "type": otype,
+                "maps": obj_maps,
+                "count": cnt,
+                "found_in_raid": fir,
+                "optional": opt,
+                "keys": obj_keys_labels,
+                "marker": obj_marker_label,
+                "plant_items": obj_plant_labels,
+            }
+
         for q in active:
             target_maps = [m for m in q.maps if m and m != "Sin mapa unico"]
             if not target_maps and q.primary_map not in ("Sin mapa", "Sin mapa unico", ""):
                 target_maps = [q.primary_map]
 
-            entry = {
-                "quest_id": q.quest_id,
-                "name": q.name,
-                "trader": q.trader,
-                "kappa_required": q.kappa_required,
-                "accepted_or_last_seen": q.last_event_time,
-                "objectives": [
-                    {
-                        "description": o["description"],
-                        "type": o["type"],
-                        "maps": o["maps"],
-                        "count": o["count"],
-                        "found_in_raid": o["found_in_raid"],
-                        "optional": o["optional"],
-                    }
-                    for o in q.objectives
-                ],
-                "wiki_link": q.wiki_link,
-            }
+            rich_task = self._get_rich_task(mode, q.quest_id)
+            raw_objs = (rich_task.get("objectives") if rich_task else None) or q.objectives
+
             if not target_maps:
-                any_map.append(entry)
+                any_objs = [
+                    _extract_obj_tactical(o, "", q.name, q.trader)
+                    for o in raw_objs
+                    if isinstance(o, dict)
+                ]
+                any_map.append(
+                    {
+                        "quest_id": q.quest_id,
+                        "name": q.name,
+                        "trader": q.trader,
+                        "trader_level": int((rich_task or {}).get("traderLevel") or 1),
+                        "kappa_required": q.kappa_required,
+                        "accepted_or_last_seen": q.last_event_time,
+                        "objectives": any_objs,
+                        "wiki_link": q.wiki_link,
+                    }
+                )
             else:
                 for m in sorted(set(target_maps)):
-                    by_map[m].append(entry)
+                    map_objs = []
+                    for o in raw_objs:
+                        if not isinstance(o, dict):
+                            continue
+                        o_maps = [
+                            str(mp.get("name")) if isinstance(mp, dict) else str(mp)
+                            for mp in (o.get("maps") or [])
+                            if (mp.get("name") if isinstance(mp, dict) else mp)
+                        ]
+                        # Include objective if it applies to this map or has no specific map restriction
+                        if not o_maps or m in o_maps:
+                            map_objs.append(_extract_obj_tactical(o, m, q.name, q.trader))
+                    by_map[m].append(
+                        {
+                            "quest_id": q.quest_id,
+                            "name": q.name,
+                            "trader": q.trader,
+                            "trader_level": int((rich_task or {}).get("traderLevel") or 1),
+                            "kappa_required": q.kappa_required,
+                            "accepted_or_last_seen": q.last_event_time,
+                            "objectives": map_objs,
+                            "wiki_link": q.wiki_link,
+                        }
+                    )
 
         if map_name:
             norm = _normalize_text(map_name)
@@ -507,6 +635,17 @@ class TarkoideConsolidator:
                     "map": m,
                     "active_quest_count": len(qs),
                     "quests": qs,
+                    "pre_raid_checklist": {
+                        "keys_needed": sorted(
+                            map_keys.get(m, {}).values(),
+                            key=lambda x: x["key_name"],
+                        ),
+                        "items_to_bring": sorted(
+                            map_bring.get(m, {}).values(),
+                            key=lambda x: (-x["count"], x["item_name"]),
+                        ),
+                        "gear_requirements": map_gear.get(m, []),
+                    },
                 }
                 for m, qs in by_map.items()
             ),
@@ -521,14 +660,42 @@ class TarkoideConsolidator:
             "any_map_or_unmapped_quests": any_map,
         }
 
+    def _effective_user_faction(self, explicit_faction: Optional[str] = None) -> str:
+        raw = (explicit_faction or "").strip().upper()
+        if raw in ("BEAR", "USEC"):
+            return raw
+        try:
+            cfg_f = (load_config().account_faction or "").strip().upper()
+            if cfg_f in ("BEAR", "USEC"):
+                return cfg_f
+        except Exception:  # noqa: BLE001
+            pass
+        return ""
+
+    @staticmethod
+    def _task_allowed_for_faction(task: Dict[str, Any], user_faction: str) -> bool:
+        tf = str(task.get("factionName") or "Any").strip().upper()
+        if not tf or tf == "ANY":
+            return True
+        if user_faction in ("BEAR", "USEC"):
+            return tf == user_faction
+        return True
+
     def items_to_keep(
         self,
         mode: str = "PvpSeason",
         include_upcoming: bool = False,
         fir_only: bool = False,
         kappa_only: bool = False,
+        scope: Optional[str] = None,
+        faction: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Aggregate items required for active (and optionally upcoming) quests."""
+        """Aggregate stash items required by quests with accurate deduplicated quantities.
+
+        Fixes EFT double-counting (`findItem` + `giveItem` on the same quest) and
+        faction-variant quadruple-counting (BEAR vs USEC duplicates).
+        Supports `scope`: 'active' | 'completed' | 'all' (plus legacy `include_upcoming`).
+        """
         if not self.rich_catalog:
             return {
                 "mode": mode,
@@ -539,6 +706,11 @@ class TarkoideConsolidator:
                 ),
                 "items": [],
             }
+
+        user_faction = self._effective_user_faction(faction)
+        scope_norm = (scope or "").strip().lower()
+        if scope_norm not in ("active", "completed", "all"):
+            scope_norm = "active_and_upcoming" if include_upcoming else "active"
 
         completed_ids = {
             q.quest_id
@@ -553,38 +725,69 @@ class TarkoideConsolidator:
 
         aggregated: Dict[Tuple[str, bool], Dict[str, Any]] = {}
         choice_objectives: List[Dict[str, Any]] = []
+        seen_faction_names: set = set()
 
-        def _collect_task(task_id: str, scope: str) -> None:
+        def _collect_task(task_id: str, q_status: str) -> None:
             task = self._get_rich_task(mode, task_id)
             if not task:
                 return
             if kappa_only and not task.get("kappaRequired"):
                 return
+            # Filter out opposite-faction tasks for non-observed future quests
+            tf = str(task.get("factionName") or "Any").strip().upper()
             task_name = str(task.get("name") or task_id)
+            if q_status == "Futura" and tf in ("BEAR", "USEC"):
+                if user_faction in ("BEAR", "USEC"):
+                    if tf != user_faction:
+                        return
+                else:
+                    # Without explicit faction, avoid double-counting identical BEAR/USEC quest pairs
+                    norm_fn = _normalize_text(task_name)
+                    if norm_fn in seen_faction_names:
+                        return
+                    seen_faction_names.add(norm_fn)
+
             trader_name = str((task.get("trader") or {}).get("name") or "Desconocido")
+
+            # Per-task item consolidation:
+            # - `giveItem` & `findItem` for the same item on the same quest are NOT additive -> take max!
+            # - `plantItem` / `mark` are only included when `fir_only=False` (they are additive per spot).
+            per_task_handover: Dict[Tuple[str, bool], Dict[str, Any]] = {}
+            per_task_plant: Dict[Tuple[str, bool], Dict[str, Any]] = {}
+            seen_choice_keys: set = set()
+
             for obj in task.get("objectives") or []:
                 if not isinstance(obj, dict) or obj.get("optional"):
                     continue
+                otype = str(obj.get("type") or "")
                 items = obj.get("items") or []
                 if not items:
                     continue
                 is_fir = bool(obj.get("foundInRaid", False))
                 if fir_only and not is_fir:
                     continue
+                if fir_only and otype in ("plantItem", "mark"):
+                    continue
                 qty = int(obj.get("count") or 1)
+
                 if len(items) > 1:
-                    # Multi-choice / category objective: keep separate so quantities are never multiplied per option
                     sample_names = [
                         str(it.get("name"))
                         for it in items[:6]
                         if isinstance(it, dict) and it.get("name")
                     ]
+                    # Deduplicate paired findItem + giveItem multi-choice objectives on the same quest
+                    ckey = (tuple(sample_names), is_fir, qty)
+                    if otype in ("findItem", "giveItem") and ckey in seen_choice_keys:
+                        continue
+                    seen_choice_keys.add(ckey)
                     choice_objectives.append(
                         {
                             "quest_id": task_id,
                             "quest_name": task_name,
                             "trader": trader_name,
-                            "scope": scope,
+                            "scope": q_status,
+                            "status": q_status,
                             "description": str(obj.get("description") or ""),
                             "count": qty,
                             "found_in_raid": is_fir,
@@ -598,49 +801,139 @@ class TarkoideConsolidator:
                 if not isinstance(it, dict) or not it.get("name"):
                     continue
                 item_name = str(it["name"])
-                key = (item_name, is_fir)
-                if key not in aggregated:
-                    aggregated[key] = {
+                short_name = str(it.get("shortName") or item_name)
+                ikey = (item_name, is_fir)
+
+                if otype in ("plantItem", "mark"):
+                    slot = per_task_plant.setdefault(
+                        ikey, {"short_name": short_name, "qty": 0}
+                    )
+                    slot["qty"] += qty
+                else:
+                    # giveItem / findItem / sellItem / legacy synthetic objective without type
+                    slot = per_task_handover.get(ikey)
+                    if slot is None:
+                        per_task_handover[ikey] = {
+                            "short_name": short_name,
+                            "give_qty": qty if otype == "giveItem" else 0,
+                            "find_qty": qty if otype == "findItem" else 0,
+                            "other_qty": qty if otype not in ("giveItem", "findItem") else 0,
+                        }
+                    else:
+                        if otype == "giveItem":
+                            slot["give_qty"] += qty
+                        elif otype == "findItem":
+                            slot["find_qty"] += qty
+                        else:
+                            slot["other_qty"] += qty
+
+            # Merge per-task deduplicated totals into global aggregation
+            all_task_keys = set(per_task_handover.keys()) | set(per_task_plant.keys())
+            for ikey in all_task_keys:
+                item_name, is_fir = ikey
+                h = per_task_handover.get(ikey)
+                p = per_task_plant.get(ikey)
+                handover_qty = (
+                    (h["give_qty"] if h["give_qty"] > 0 else max(h["find_qty"], h["other_qty"]))
+                    if h
+                    else 0
+                )
+                plant_qty = p["qty"] if p else 0
+                final_qty = handover_qty + plant_qty
+                if final_qty <= 0:
+                    continue
+                short_nm = (h or p)["short_name"]
+
+                if ikey not in aggregated:
+                    aggregated[ikey] = {
                         "item_name": item_name,
-                        "short_name": str(it.get("shortName") or item_name),
+                        "short_name": short_nm,
                         "found_in_raid": is_fir,
                         "total_count": 0,
+                        "remaining_count": 0,
+                        "active_count": 0,
+                        "upcoming_count": 0,
+                        "completed_count": 0,
+                        "all_completed": False,
                         "quests": [],
                     }
-                aggregated[key]["total_count"] += qty
-                aggregated[key]["quests"].append(
+                agg = aggregated[ikey]
+                agg["total_count"] += final_qty
+                if q_status == "Completada":
+                    agg["completed_count"] += final_qty
+                elif q_status == "Activa":
+                    agg["active_count"] += final_qty
+                    agg["remaining_count"] += final_qty
+                else:
+                    agg["upcoming_count"] += final_qty
+                    agg["remaining_count"] += final_qty
+
+                agg["quests"].append(
                     {
                         "quest_id": task_id,
                         "quest_name": task_name,
                         "trader": trader_name,
-                        "scope": scope,
-                        "count": qty,
+                        "scope": q_status,
+                        "status": q_status,
+                        "count": final_qty,
                         "kappa_required": bool(task.get("kappaRequired")),
                     }
                 )
 
-        for qid in sorted(active_ids):
-            _collect_task(qid, "Activa")
+        own_key = MODE_TO_CATALOG_KEY.get(mode, "regular")
+        cat_source = self.rich_catalogs_by_mode.get(own_key) or self.rich_catalog
 
-        if include_upcoming:
-            own_key = MODE_TO_CATALOG_KEY.get(mode, "regular")
-            cat_source = self.rich_catalogs_by_mode.get(own_key) or self.rich_catalog
+        if scope_norm == "active":
+            for qid in sorted(active_ids):
+                _collect_task(qid, "Activa")
+        elif scope_norm == "completed":
+            for qid in sorted(completed_ids):
+                _collect_task(qid, "Completada")
+        elif scope_norm == "active_and_upcoming":
+            for qid in sorted(active_ids):
+                _collect_task(qid, "Activa")
             for qid in sorted(cat_source.keys()):
-                if qid in completed_ids or qid in active_ids:
-                    continue
-                _collect_task(qid, "Pendiente/Futura")
+                if qid not in completed_ids and qid not in active_ids:
+                    _collect_task(qid, "Futura")
+        else:  # "all" -> Activa + Futura + Completada
+            for qid in sorted(active_ids):
+                _collect_task(qid, "Activa")
+            for qid in sorted(completed_ids):
+                if qid not in active_ids:
+                    _collect_task(qid, "Completada")
+            for qid in sorted(cat_source.keys()):
+                if qid not in completed_ids and qid not in active_ids:
+                    _collect_task(qid, "Futura")
+
+        q_order = {"Activa": 0, "Futura": 1, "Completada": 2}
+        for agg in aggregated.values():
+            agg["all_completed"] = agg["remaining_count"] == 0 and agg["completed_count"] > 0
+            agg["quests"].sort(key=lambda x: (q_order.get(x["status"], 9), x["quest_name"]))
 
         items_sorted = sorted(
             aggregated.values(),
-            key=lambda x: (not x["found_in_raid"], -x["total_count"], x["item_name"]),
+            key=lambda x: (
+                x["all_completed"],
+                not x["found_in_raid"],
+                -x["active_count"],
+                -x["remaining_count"],
+                -x["total_count"],
+                x["item_name"],
+            ),
         )
+        rem_unique = sum(1 for x in items_sorted if not x["all_completed"])
+        done_unique = sum(1 for x in items_sorted if x["all_completed"])
         return {
             "mode": mode,
+            "scope": scope_norm,
+            "faction_applied": user_faction or "Any",
             "rich_catalog_loaded": True,
-            "include_upcoming": include_upcoming,
+            "include_upcoming": scope_norm in ("active_and_upcoming", "all"),
             "fir_only": fir_only,
             "kappa_only": kappa_only,
             "total_unique_items": len(items_sorted),
+            "remaining_unique_items": rem_unique,
+            "completed_unique_items": done_unique,
             "items": items_sorted,
             "choice_objectives_count": len(choice_objectives),
             "choice_objectives": choice_objectives,
@@ -995,10 +1288,13 @@ class TarkoideConsolidator:
                     )
                 )
         else:
+            user_faction = self._effective_user_faction()
             seen_ids: set = set()
             for tid, task in cat_source.items():
                 seen_ids.add(tid)
                 st = status_by_id.get(tid, "Futura")
+                if st == "Futura" and not self._task_allowed_for_faction(task, user_faction):
+                    continue
                 q_obs = observed_by_id.get(tid)
                 t_name = str(task.get("name") or (q_obs.name if q_obs else tid))
                 trader_nm, pmap, mlist, min_lvl, kappa_r, wlink, _ = self._extract_catalog_meta(mode, tid)

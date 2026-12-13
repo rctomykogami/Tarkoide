@@ -989,7 +989,7 @@ class TestTarkoideAI(unittest.TestCase):
             # 0. Desktop Web UI served at /
             ui_html = urllib.request.urlopen(f"{base}/", timeout=5).read().decode("utf-8")
             self.assertIn("TARKOIDE", ui_html)
-            self.assertIn("Plan de Raids", ui_html)
+            self.assertIn("Checklist Pre-Raid", ui_html)
             self.assertNotIn('id="btnCopyForAnyAI"', ui_html)
             self.assertIn('id="btnCopyForAnyAI2"', ui_html)
             self.assertIn("Paso 1 · Autorizar tu cuenta de Google", ui_html)
@@ -1683,6 +1683,113 @@ class TestTarkoideAI(unittest.TestCase):
             self.assertEqual(restored["name"], "ThomasOscurov")
             self.assertEqual(restored["level"], 26)
             self.assertEqual(restored["faction"], "BEAR")
+
+    def test_items_fir_deduplication_faction_scopes_and_pre_raid_checklist(self) -> None:
+        q_act = "a" * 24  # Active in self.snapshot PvpSeason
+        q_done = "d" * 24  # Completed in self.snapshot PvpSeason
+        q_bear = "7" * 24  # Future BEAR variant
+        q_usec = "8" * 24  # Future USEC variant
+        rich = {
+            q_act: {
+                "id": q_act,
+                "name": "General Wares",
+                "trader": {"name": "Therapist"},
+                "map": {"name": "Customs"},
+                "factionName": "Any",
+                "kappaRequired": True,
+                "objectives": [
+                    # Classic EFT pair: findItem 15 + giveItem 15 MUST count as 15 (NOT 30!)
+                    {"type": "findItem", "description": "Find 15 Tushonka", "count": 15, "foundInRaid": True, "maps": [], "items": [{"id": "t1", "name": "Can of beef stew (Small)"}]},
+                    {"type": "giveItem", "description": "Hand over 15 Tushonka", "count": 15, "foundInRaid": True, "maps": [], "items": [{"id": "t1", "name": "Can of beef stew (Small)"}]},
+                    # Pre-Raid tactical objectives on Customs
+                    {
+                        "type": "mark",
+                        "description": "Mark tanker 1",
+                        "count": 2,
+                        "foundInRaid": False,
+                        "maps": [{"name": "Customs"}],
+                        "items": [],
+                        "markerItem": {"id": "m1", "name": "MS2000 Marker"},
+                        "requiredKeys": [[{"id": "k1", "name": "Dorm room 303 key"}]],
+                        "wearing": ["Ushanka ear flap hat"],
+                        "timeFromHour": 22,
+                        "timeUntilHour": 5,
+                    },
+                    # Bogus 00:00-00:00 must NOT create a fake Horario requirement
+                    {
+                        "type": "shoot",
+                        "description": "Eliminate Scavs",
+                        "count": 5,
+                        "maps": [{"name": "Customs"}],
+                        "items": [],
+                        "timeFromHour": 0,
+                        "timeUntilHour": 0,
+                    },
+                ],
+            },
+            q_done: {
+                "id": q_done,
+                "name": "Shortage",
+                "trader": {"name": "Therapist"},
+                "factionName": "Any",
+                "kappaRequired": True,
+                "objectives": [
+                    {"type": "findItem", "count": 3, "foundInRaid": True, "maps": [], "items": [{"id": "s1", "name": "Salewa first aid kit"}]},
+                    {"type": "giveItem", "count": 3, "foundInRaid": True, "maps": [], "items": [{"id": "s1", "name": "Salewa first aid kit"}]},
+                ],
+            },
+            q_bear: {
+                "id": q_bear,
+                "name": "Textile - Part 2",
+                "trader": {"name": "Ragman"},
+                "factionName": "BEAR",
+                "objectives": [
+                    {"type": "findItem", "count": 10, "foundInRaid": True, "maps": [], "items": [{"id": "c1", "name": "Cordura polyamide fabric"}]},
+                    {"type": "giveItem", "count": 10, "foundInRaid": True, "maps": [], "items": [{"id": "c1", "name": "Cordura polyamide fabric"}]},
+                ],
+            },
+            q_usec: {
+                "id": q_usec,
+                "name": "Textile - Part 2",
+                "trader": {"name": "Ragman"},
+                "factionName": "USEC",
+                "objectives": [
+                    {"type": "findItem", "count": 10, "foundInRaid": True, "maps": [], "items": [{"id": "c1", "name": "Cordura polyamide fabric"}]},
+                    {"type": "giveItem", "count": 10, "foundInRaid": True, "maps": [], "items": [{"id": "c1", "name": "Cordura polyamide fabric"}]},
+                ],
+            },
+        }
+        c = TarkoideConsolidator(self.snapshot, rich_catalog=rich)
+
+        # 1. Active FIR: Tushonka MUST be 15 (not 30!)
+        res_act = c.items_to_keep("PvpSeason", fir_only=True, scope="active", faction="BEAR")
+        self.assertEqual(len(res_act["items"]), 1)
+        self.assertEqual(res_act["items"][0]["remaining_count"], 15)
+        self.assertEqual(res_act["items"][0]["total_count"], 15)
+
+        # 2. All FIR with faction=BEAR: Cordura MUST be 10 (not 40!), Salewa MUST be all_completed=True (crossed out!)
+        res_all = c.items_to_keep("PvpSeason", fir_only=True, scope="all", faction="BEAR")
+        by_nm = {x["item_name"]: x for x in res_all["items"]}
+        self.assertEqual(by_nm["Can of beef stew (Small)"]["remaining_count"], 15)
+        self.assertEqual(by_nm["Cordura polyamide fabric"]["remaining_count"], 10)
+        self.assertEqual(by_nm["Salewa first aid kit"]["completed_count"], 3)
+        self.assertEqual(by_nm["Salewa first aid kit"]["remaining_count"], 0)
+        self.assertTrue(by_nm["Salewa first aid kit"]["all_completed"])
+
+        # 3. Completed scope returns ONLY Salewa
+        res_done = c.items_to_keep("PvpSeason", fir_only=True, scope="completed", faction="BEAR")
+        self.assertEqual([x["item_name"] for x in res_done["items"]], ["Salewa first aid kit"])
+
+        # 4. Pre-Raid Checklist on Customs extracts keys, markers, wearing & real night window (and skips 00:00-00:00)
+        rp = c.plan_raid("PvpSeason", map_name="Customs")
+        self.assertEqual(len(rp["maps_ranked"]), 1)
+        cl = rp["maps_ranked"][0]["pre_raid_checklist"]
+        self.assertEqual([k["key_name"] for k in cl["keys_needed"]], ["Dorm room 303 key"])
+        self.assertEqual(cl["items_to_bring"][0]["item_name"], "MS2000 Marker")
+        self.assertEqual(cl["items_to_bring"][0]["count"], 2)
+        self.assertEqual(len(cl["gear_requirements"]), 1)
+        self.assertIn("22:00–05:00", cl["gear_requirements"][0]["requirement"])
+        self.assertIn("Ushanka", cl["gear_requirements"][0]["requirement"])
 
 
 if __name__ == "__main__":

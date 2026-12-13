@@ -281,6 +281,36 @@
       font-weight: 600;
       max-width: 190px;
     }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 14px; }
+    .map-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 11px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #161917;
+      color: var(--text);
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .map-pill:hover { border-color: var(--sand); }
+    .map-pill.active {
+      border-color: var(--sand);
+      background: rgba(199, 180, 135, 0.14);
+      color: var(--sand);
+      font-weight: 700;
+    }
+    .item-done {
+      text-decoration: line-through;
+      opacity: 0.58;
+    }
+    .quest-chip-done {
+      text-decoration: line-through;
+      opacity: 0.65;
+      border-color: rgba(127, 182, 107, 0.45);
+      color: var(--green);
+    }
   </style>
 </head>
 <body>
@@ -305,7 +335,7 @@
 
   <nav id="navTabs">
     <button class="active" data-tab="resumen">Resumen</button>
-    <button data-tab="raids">Plan de Raids</button>
+    <button data-tab="raids">Checklist Pre-Raid</button>
     <button data-tab="prioridades">Misiones</button>
     <button data-tab="items">Ítems FIR</button>
     <button data-tab="ocr">Escáner OCR</button>
@@ -342,14 +372,20 @@
       </div>
     </section>
 
-    <!-- PLAN DE RAIDS -->
+    <!-- CHECKLIST PRE-RAID -->
     <section id="tab-raids" class="tab">
       <div class="card">
-        <div class="row" style="justify-content:space-between;">
-          <h2 style="margin:0;">Misiones activas agrupadas por mapa</h2>
-          <input id="raidMapFilter" placeholder="Filtrar mapa (ej. Customs, Woods)..." />
+        <div class="row" style="justify-content:space-between; margin-bottom:8px;">
+          <div>
+            <h2 style="margin:0;">Checklist Pre-Raid por mapa</h2>
+            <p style="color:var(--muted); margin:4px 0 0; font-size:12px;">
+              Elegí el mapa al que vas a entrar para ver <b>qué llaves, marcadores/ítems a plantar y equipamiento</b> llevar antes de dar Ready, más los objetivos exactos de tus misiones activas.
+            </p>
+          </div>
+          <input id="raidMapFilter" autocomplete="off" placeholder="Buscar mapa, llave o misión..." style="min-width:210px;" />
         </div>
-        <div id="raidContainer">Cargando plan de raids...</div>
+        <div id="raidMapPills" class="row" style="margin-bottom:14px;"></div>
+        <div id="raidContainer">Cargando checklist pre-raid...</div>
       </div>
     </section>
 
@@ -404,17 +440,38 @@
 
     <!-- ITEMS FIR -->
     <section id="tab-items" class="tab">
-      <div class="grid-2">
-        <div class="card">
-          <h2>Ítems específicos Found in Raid a conservar</h2>
-          <table>
-            <thead><tr><th>Objeto</th><th>Cant.</th><th>Misiones activas</th></tr></thead>
-            <tbody id="itemsTable"><tr><td colspan="3">Cargando...</td></tr></tbody>
-          </table>
+      <div class="card" style="margin-bottom:14px;">
+        <div class="row" style="justify-content:space-between; margin-bottom:8px;">
+          <div>
+            <h2 style="margin:0;">Ítems Found in Raid (FIR) a conservar</h2>
+            <p style="color:var(--muted); margin:4px 0 0; font-size:12px;">
+              Cantidades exactas sin doble conteo y filtradas por tu facción. Las misiones ya completadas se <b>tachan automáticamente</b>.
+            </p>
+          </div>
+          <div class="row" style="margin:0;">
+            <select id="itemsScopeSelect" title="Filtrar ítems por misiones activas, completadas o todas">
+              <option value="active">Misiones activas</option>
+              <option value="completed">Misiones completadas</option>
+              <option value="all">Todas las misiones</option>
+            </select>
+            <input id="itemsSearchInput" autocomplete="off" placeholder="Buscar ítem o misión..." style="min-width:190px;" />
+            <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px; color:var(--muted); cursor:pointer;">
+              <input type="checkbox" id="itemsKappaChk" /> Solo Kappa
+            </label>
+            <span class="tag" id="itemsCountBadge">-</span>
+          </div>
         </div>
-        <div class="card">
-          <h2>Objetivos multi-opción / equipamiento</h2>
-          <div id="choiceContainer" style="font-size:13px; color:var(--muted);">Cargando...</div>
+        <div class="grid-2" style="margin-bottom:0;">
+          <div>
+            <table>
+              <thead><tr><th>Objeto FIR</th><th>Cant.</th><th>Misiones</th></tr></thead>
+              <tbody id="itemsTable"><tr><td colspan="3">Cargando...</td></tr></tbody>
+            </table>
+          </div>
+          <div>
+            <h3 style="margin:0 0 8px; font-size:14px; color:var(--sand);">Objetivos multi-opción / equipamiento</h3>
+            <div id="choiceContainer" style="font-size:13px; color:var(--muted);">Cargando...</div>
+          </div>
         </div>
       </div>
     </section>
@@ -656,6 +713,10 @@
       summary: null,
       sync: null,
       raidPlan: null,
+      selectedRaidMap: null,
+      itemsData: null,
+      itemsScope: 'active',
+      itemsKappa: false,
       prioData: null,
       prioScope: 'active',
       prioGoal: 'all',
@@ -756,31 +817,251 @@
 
     function renderRaidPlan() {
       const rp = state.raidPlan;
+      const pillsEl = document.getElementById('raidMapPills');
       const box = document.getElementById('raidContainer');
-      if (!rp) return;
-      const filter = document.getElementById('raidMapFilter').value.trim().toLowerCase();
-      const maps = (rp.maps_ranked || []).filter(m => !filter || m.map.toLowerCase().includes(filter));
-      if (!maps.length) {
-        box.innerHTML = '<p style="color:var(--muted);">No hay misiones activas para ese filtro.</p>';
+      if (!rp || !box) return;
+
+      const allMaps = rp.maps_ranked || [];
+      const anyQuests = rp.any_map_or_unmapped_quests || [];
+      const filter = (document.getElementById('raidMapFilter')?.value || '').trim().toLowerCase();
+
+      if (!allMaps.length && !anyQuests.length) {
+        if (pillsEl) pillsEl.innerHTML = '';
+        box.innerHTML = '<p style="color:var(--muted);">No hay misiones activas en este modo.</p>';
         return;
       }
-      box.innerHTML = maps.map(m => `
-        <div class="map-block">
-          <div class="map-head">
-            <h3>${esc(m.map)}</h3>
-            <span class="tag kappa">${m.active_quest_count} activas</span>
+
+      if (!state.selectedRaidMap || (state.selectedRaidMap !== '__ANY__' && !allMaps.some(m => m.map === state.selectedRaidMap))) {
+        state.selectedRaidMap = allMaps.length ? allMaps[0].map : '__ANY__';
+      }
+
+      if (pillsEl) {
+        const mapBtns = allMaps.map(m => {
+          const cl = m.pre_raid_checklist || {};
+          const kCnt = (cl.keys_needed || []).length;
+          const bCnt = (cl.items_to_bring || []).length;
+          const hint = (kCnt || bCnt) ? ` · ${kCnt ? '🔑' + kCnt : ''}${kCnt && bCnt ? ' ' : ''}${bCnt ? '📦' + bCnt : ''}` : '';
+          return `<button type="button" class="map-pill ${state.selectedRaidMap === m.map ? 'active' : ''}" data-map="${esc(m.map)}">
+            ${esc(m.map)} <span class="tag">${m.active_quest_count}</span>${hint ? `<span style="font-size:11px; color:var(--muted);">${hint}</span>` : ''}
+          </button>`;
+        });
+        if (anyQuests.length) {
+          mapBtns.push(`<button type="button" class="map-pill ${state.selectedRaidMap === '__ANY__' ? 'active' : ''}" data-map="__ANY__">
+            Cualquier mapa <span class="tag">${anyQuests.length}</span>
+          </button>`);
+        }
+        pillsEl.innerHTML = mapBtns.join('');
+        pillsEl.querySelectorAll('.map-pill').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.selectedRaidMap = btn.dataset.map;
+            renderRaidPlan();
+          });
+        });
+      }
+
+      // If user typed a search filter that matches another map name directly, jump to it
+      if (filter) {
+        const directMap = allMaps.find(m => m.map.toLowerCase().includes(filter));
+        if (directMap && directMap.map !== state.selectedRaidMap && !allMaps.find(m => m.map === state.selectedRaidMap && (m.quests || []).some(q => (q.name || '').toLowerCase().includes(filter)))) {
+          state.selectedRaidMap = directMap.map;
+          if (pillsEl) {
+            pillsEl.querySelectorAll('.map-pill').forEach(b => b.classList.toggle('active', b.dataset.map === state.selectedRaidMap));
+          }
+        }
+      }
+
+      if (state.selectedRaidMap === '__ANY__') {
+        const qs = anyQuests.filter(q => !filter || (q.name || '').toLowerCase().includes(filter) || (q.trader || '').toLowerCase().includes(filter));
+        box.innerHTML = `<div style="font-size:12px; color:var(--muted); margin-bottom:10px;">Misiones activas que podés avanzar en cualquier mapa (${qs.length}):</div>` +
+          qs.map(q => `
+            <div class="map-block">
+              <div class="row" style="justify-content:space-between; margin-bottom:6px;">
+                <div>
+                  <b>${q.wiki_link ? `<a href="${esc(q.wiki_link)}" target="_blank">${esc(q.name)}</a>` : esc(q.name)}</b>
+                  <span style="color:var(--muted); font-size:12px;"> · ${esc(q.trader)}</span>
+                  ${q.kappa_required ? '<span class="tag kappa" style="margin-left:6px;">Kappa</span>' : ''}
+                </div>
+              </div>
+              <ul style="margin:4px 0 0 18px; padding:0; font-size:12px; color:var(--text);">
+                ${(q.objectives || []).filter(o => !o.optional).map(o => `<li style="margin:2px 0;">${esc(o.description || o.type)}</li>`).join('') || '<li style="color:var(--muted);">Ver detalle en Wiki</li>'}
+              </ul>
+            </div>
+          `).join('');
+        return;
+      }
+
+      const curMap = allMaps.find(m => m.map === state.selectedRaidMap);
+      if (!curMap) {
+        box.innerHTML = '<p style="color:var(--muted);">Seleccioná un mapa arriba.</p>';
+        return;
+      }
+
+      const cl = curMap.pre_raid_checklist || {};
+      const keys = cl.keys_needed || [];
+      const bring = cl.items_to_bring || [];
+      const gear = cl.gear_requirements || [];
+
+      const keysHtml = keys.length
+        ? keys.map(k => `<div style="padding:4px 0; border-bottom:1px solid var(--border); font-size:12px;">
+            <b>${esc(k.key_name)}</b><br/>
+            <span style="color:var(--muted); font-size:11px;">${esc((k.quests || []).join(', '))}</span>
+          </div>`).join('')
+        : '<div style="font-size:12px; color:var(--muted);">No necesitás llaves específicas para tus misiones activas acá.</div>';
+
+      const bringHtml = bring.length
+        ? bring.map(b => `<div style="padding:4px 0; border-bottom:1px solid var(--border); font-size:12px; display:flex; justify-content:space-between; gap:8px;">
+            <div>
+              <b>${esc(b.item_name)}</b>
+              <div style="color:var(--muted); font-size:11px;">${esc((b.quests || []).join(', '))}</div>
+            </div>
+            <span class="tag kappa" style="align-self:flex-start; white-space:nowrap;">x${b.count} · ${esc(b.kind)}</span>
+          </div>`).join('')
+        : '<div style="font-size:12px; color:var(--muted);">No necesitás llevar marcadores ni ítems para plantar.</div>';
+
+      const gearHtml = gear.length
+        ? gear.map(g => `<div style="padding:4px 0; border-bottom:1px solid var(--border); font-size:12px;">
+            <b>${esc(g.quest_name)}</b> <span style="color:var(--muted);">(${esc(g.trader)})</span><br/>
+            <span style="color:var(--sand); font-size:11px;">${esc(g.requirement)}</span>
+          </div>`).join('')
+        : '<div style="font-size:12px; color:var(--muted);">Sin requisitos obligatorios de equipamiento u horario.</div>';
+
+      const filteredQuests = (curMap.quests || []).filter(q => {
+        if (!filter || curMap.map.toLowerCase().includes(filter)) return true;
+        return (q.name || '').toLowerCase().includes(filter) ||
+          (q.trader || '').toLowerCase().includes(filter) ||
+          (q.objectives || []).some(o =>
+            (o.description || '').toLowerCase().includes(filter) ||
+            (o.keys || []).some(k => k.toLowerCase().includes(filter))
+          );
+      });
+
+      const questsHtml = filteredQuests.map(q => {
+        const objs = (q.objectives || []).filter(o => !o.optional);
+        return `<div class="map-block">
+          <div class="row" style="justify-content:space-between; margin-bottom:6px;">
+            <div>
+              <b>${q.wiki_link ? `<a href="${esc(q.wiki_link)}" target="_blank">${esc(q.name)}</a>` : esc(q.name)}</b>
+              <span style="color:var(--muted); font-size:12px;"> · ${esc(q.trader)}</span>
+              ${q.kappa_required ? '<span class="tag kappa" style="margin-left:6px;">Kappa</span>' : ''}
+            </div>
+            ${q.wiki_link ? `<a href="${esc(q.wiki_link)}" target="_blank" style="font-size:12px;">Wiki</a>` : ''}
           </div>
-          <div>
-            ${m.quests.map(q => `
-              <span class="quest-chip">
-                ${q.wiki_link ? `<a href="${esc(q.wiki_link)}" target="_blank">${esc(q.name)}</a>` : esc(q.name)}
-                <span style="color:var(--muted);">(${esc(q.trader)})</span>
-                ${q.kappa_required ? '<span class="tag kappa">Kappa</span>' : ''}
-              </span>
-            `).join('')}
+          <ul style="margin:4px 0 0 18px; padding:0; font-size:12px; color:var(--text);">
+            ${objs.map(o => {
+              const badges = [];
+              if (o.keys && o.keys.length) badges.push(`<span class="tag warn">🔑 ${esc(o.keys.join(', '))}</span>`);
+              if (o.marker) badges.push(`<span class="tag kappa">📦 ${esc(o.marker)}</span>`);
+              if (o.plant_items && o.plant_items.length) badges.push(`<span class="tag kappa">📦 ${esc(o.plant_items.join(', '))}</span>`);
+              if (o.found_in_raid) badges.push('<span class="tag ok">FIR</span>');
+              return `<li style="margin:3px 0;">${esc(o.description || o.type)} ${badges.join(' ')}</li>`;
+            }).join('') || '<li style="color:var(--muted);">Sin objetivos específicos de mapa</li>'}
+          </ul>
+        </div>`;
+      }).join('');
+
+      box.innerHTML = `
+        <div class="grid-3">
+          <div class="map-block" style="margin:0; border-color:${keys.length ? 'var(--sand)' : 'var(--border)'};">
+            <div style="font-size:12px; font-weight:700; color:var(--sand); margin-bottom:6px;">🔑 LLAVES PARA LLEVAR (${keys.length})</div>
+            ${keysHtml}
+          </div>
+          <div class="map-block" style="margin:0; border-color:${bring.length ? 'var(--sand)' : 'var(--border)'};">
+            <div style="font-size:12px; font-weight:700; color:var(--sand); margin-bottom:6px;">📦 MARCADORES E ÍTEMS A PLANTAR (${bring.length})</div>
+            ${bringHtml}
+          </div>
+          <div class="map-block" style="margin:0; border-color:${gear.length ? 'var(--sand)' : 'var(--border)'};">
+            <div style="font-size:12px; font-weight:700; color:var(--sand); margin-bottom:6px;">🦺 EQUIPO / ARMAS / HORARIO (${gear.length})</div>
+            ${gearHtml}
           </div>
         </div>
-      `).join('');
+        <div style="font-size:12px; color:var(--muted); margin-bottom:8px;">
+          <b>Objetivos en ${esc(curMap.map)}</b> (${filteredQuests.length} misiones activas):
+        </div>
+        ${questsHtml || '<p style="color:var(--muted);">Sin misiones para ese filtro.</p>'}
+      `;
+    }
+
+    function renderItems() {
+      const items = state.itemsData;
+      const tbody = document.getElementById('itemsTable');
+      const choiceEl = document.getElementById('choiceContainer');
+      const countBadge = document.getElementById('itemsCountBadge');
+      if (!items || !tbody) return;
+
+      const qFilter = (document.getElementById('itemsSearchInput')?.value || '').trim().toLowerCase();
+      let list = Array.from(items.items || []);
+      if (qFilter) {
+        list = list.filter(it =>
+          (it.item_name || '').toLowerCase().includes(qFilter) ||
+          (it.quests || []).some(q => (q.quest_name || '').toLowerCase().includes(qFilter) || (q.trader || '').toLowerCase().includes(qFilter))
+        );
+      }
+
+      if (countBadge) {
+        const rem = list.filter(x => !x.all_completed).length;
+        const done = list.filter(x => x.all_completed).length;
+        const fac = items.faction_applied && items.faction_applied !== 'Any' ? (' · ' + items.faction_applied) : '';
+        countBadge.textContent = state.itemsScope === 'completed'
+          ? `${done} ítems completados${fac}`
+          : `${rem} pendientes · ${done} tachados${fac}`;
+      }
+
+      tbody.innerHTML = list.map(it => {
+        const isDone = Boolean(it.all_completed);
+        let qtyHtml = '';
+        if (state.itemsScope === 'completed') {
+          qtyHtml = `<span class="tag ok item-done">✓ x${it.completed_count}</span>`;
+        } else if (isDone) {
+          qtyHtml = `<span class="tag ok">✓ 0 / ${it.total_count}</span>`;
+        } else if (it.completed_count > 0) {
+          qtyHtml = `<span class="tag kappa">x${it.remaining_count}</span> <span style="font-size:11px; color:var(--muted);">(${it.completed_count}/${it.total_count} ✓)</span>`;
+        } else {
+          qtyHtml = `<span class="tag kappa">x${it.remaining_count}</span>`;
+        }
+
+        const questChips = (it.quests || []).map(q => {
+          const st = q.status || q.scope || 'Activa';
+          if (st === 'Completada') {
+            return `<span class="quest-chip quest-chip-done" title="Misión completada (${esc(q.trader)})">✓ ${esc(q.quest_name)} (x${q.count})</span>`;
+          }
+          if (st === 'Activa') {
+            return `<span class="quest-chip" style="border-color:var(--sand);" title="Misión activa (${esc(q.trader)})">● ${esc(q.quest_name)} (x${q.count})</span>`;
+          }
+          return `<span class="quest-chip" style="opacity:0.8;" title="Misión futura (${esc(q.trader)})">○ ${esc(q.quest_name)} (x${q.count})</span>`;
+        }).join(' ');
+
+        return `<tr style="${isDone ? 'opacity:0.7;' : ''}">
+          <td class="${isDone ? 'item-done' : ''}"><b>${esc(it.item_name)}</b></td>
+          <td style="white-space:nowrap;">${qtyHtml}</td>
+          <td>${questChips}</td>
+        </tr>`;
+      }).join('') || '<tr><td colspan="3" style="color:var(--muted);">Sin ítems FIR para este filtro.</td></tr>';
+
+      const choices = (items.choice_objectives || []).filter(co =>
+        !qFilter ||
+        (co.quest_name || '').toLowerCase().includes(qFilter) ||
+        (co.description || '').toLowerCase().includes(qFilter)
+      );
+      if (choiceEl) {
+        choiceEl.innerHTML = choices.map(co => {
+          const isDone = (co.status || co.scope) === 'Completada';
+          return `<div class="map-block" style="${isDone ? 'opacity:0.65;' : ''}">
+            <b class="${isDone ? 'item-done' : ''}">${isDone ? '✓ ' : ''}${esc(co.quest_name)}</b> (${esc(co.trader)}) —
+            <span class="tag ${isDone ? 'ok' : 'warn'}">x${co.count}</span>
+            <div style="color:var(--muted); margin-top:4px; font-size:12px;">${esc(co.description || (co.sample_items || []).join(', '))}</div>
+          </div>`;
+        }).join('') || 'Sin objetivos multi-opción para este filtro.';
+      }
+    }
+
+    async function loadItems() {
+      const scope = state.itemsScope || 'active';
+      const kappa = state.itemsKappa ? 'true' : 'false';
+      const items = await safeApi(`/api/items?mode=${encodeURIComponent(state.mode)}&fir_only=true&scope=${encodeURIComponent(scope)}&kappa_only=${kappa}`);
+      if (items) {
+        state.itemsData = items;
+        renderItems();
+      }
     }
 
     function renderPriorities() {
@@ -1022,12 +1303,22 @@
 
     document.getElementById('prioSearchInput').addEventListener('input', renderPriorities);
 
+    document.getElementById('itemsScopeSelect').addEventListener('change', (e) => {
+      state.itemsScope = e.target.value;
+      loadItems();
+    });
+    document.getElementById('itemsKappaChk').addEventListener('change', (e) => {
+      state.itemsKappa = Boolean(e.target.checked);
+      loadItems();
+    });
+    document.getElementById('itemsSearchInput').addEventListener('input', renderItems);
+
     async function refreshModeViews() {
       renderSummary();
       const [rp, prio, items, recent] = await Promise.all([
         api('/api/raid-plan?mode=' + encodeURIComponent(state.mode)),
         api('/api/prioritize?mode=' + encodeURIComponent(state.mode) + '&scope=' + encodeURIComponent(state.prioScope || 'active') + '&goal=' + encodeURIComponent(state.prioGoal || 'all') + '&limit=600'),
-        api('/api/items?mode=' + encodeURIComponent(state.mode) + '&fir_only=true'),
+        api('/api/items?mode=' + encodeURIComponent(state.mode) + '&fir_only=true&scope=' + encodeURIComponent(state.itemsScope || 'active') + '&kappa_only=' + (state.itemsKappa ? 'true' : 'false')),
         api('/api/recent?days=30&mode=' + encodeURIComponent(state.mode))
       ]);
       state.raidPlan = rp;
@@ -1036,20 +1327,8 @@
       state.prioData = prio;
       renderPriorities();
 
-      document.getElementById('itemsTable').innerHTML = (items.items || []).map(it => `
-        <tr>
-          <td><b>${esc(it.item_name)}</b></td>
-          <td><span class="tag kappa">x${it.total_count}</span></td>
-          <td style="color:var(--muted);">${it.quests.map(q => esc(q.quest_name)).join(', ')}</td>
-        </tr>
-      `).join('') || '<tr><td colspan="3">Sin ítems FIR específicos en misiones activas.</td></tr>';
-
-      document.getElementById('choiceContainer').innerHTML = (items.choice_objectives || []).map(co => `
-        <div class="map-block">
-          <b>${esc(co.quest_name)}</b> (${esc(co.trader)}) — <span class="tag warn">x${co.count}</span>
-          <div style="color:var(--muted); margin-top:4px;">${esc(co.description || co.sample_items.join(', '))}</div>
-        </div>
-      `).join('') || 'Sin objetivos multi-opción activos.';
+      state.itemsData = items;
+      renderItems();
 
       document.getElementById('recentList').innerHTML = (recent.events || []).slice(0, 12).map(ev => `
         <div style="padding:4px 0; border-bottom:1px solid var(--border);">

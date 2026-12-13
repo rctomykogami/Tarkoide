@@ -803,6 +803,7 @@ def create_http_server(
                             include_upcoming=_parse_bool(qs, "upcoming", False),
                             fir_only=_parse_bool(qs, "fir_only", True),
                             kappa_only=_parse_bool(qs, "kappa_only", False),
+                            scope=_first(qs, "scope"),
                         ),
                     )
                 elif path == "/api/recent":
