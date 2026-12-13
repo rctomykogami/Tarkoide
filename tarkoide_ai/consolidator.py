@@ -776,8 +776,8 @@ class TarkoideConsolidator:
                         for it in items[:6]
                         if isinstance(it, dict) and it.get("name")
                     ]
-                    # Deduplicate paired findItem + giveItem multi-choice objectives on the same quest
-                    ckey = (tuple(sample_names), is_fir, qty)
+                    # Deduplicate paired findItem + giveItem multi-choice objectives regardless of item order
+                    ckey = (len(items), tuple(sorted(sample_names)), is_fir, qty)
                     if otype in ("findItem", "giveItem") and ckey in seen_choice_keys:
                         continue
                     seen_choice_keys.add(ckey)

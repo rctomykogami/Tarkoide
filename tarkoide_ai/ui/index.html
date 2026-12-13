@@ -441,38 +441,28 @@
     <!-- ITEMS FIR -->
     <section id="tab-items" class="tab">
       <div class="card" style="margin-bottom:14px;">
-        <div class="row" style="justify-content:space-between; margin-bottom:8px;">
+        <div class="row" style="justify-content:space-between; margin-bottom:10px;">
           <div>
             <h2 style="margin:0;">Ítems Found in Raid (FIR) a conservar</h2>
             <p style="color:var(--muted); margin:4px 0 0; font-size:12px;">
-              Cantidades exactas sin doble conteo y filtradas por tu facción. Las misiones ya completadas se <b>tachan automáticamente</b>.
+              Cantidades exactas (incluyendo variantes/categorías como <i>cualquier Ushanka</i>). Las misiones ya completadas se <b>tachan solas</b> y podés <b>hacer clic en cualquier misión</b> para abrir su ruta.
             </p>
           </div>
           <div class="row" style="margin:0;">
-            <select id="itemsScopeSelect" title="Filtrar ítems por misiones activas, completadas o todas">
+            <select id="itemsScopeSelect" title="Filtrar ítems por misiones activas, completadas, todas o Kappa">
               <option value="active">Misiones activas</option>
               <option value="completed">Misiones completadas</option>
               <option value="all">Todas las misiones</option>
+              <option value="kappa">Solo Kappa</option>
             </select>
-            <input id="itemsSearchInput" autocomplete="off" placeholder="Buscar ítem o misión..." style="min-width:190px;" />
-            <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px; color:var(--muted); cursor:pointer;">
-              <input type="checkbox" id="itemsKappaChk" /> Solo Kappa
-            </label>
+            <input id="itemsSearchInput" autocomplete="off" placeholder="Buscar ítem o misión..." style="min-width:200px;" />
             <span class="tag" id="itemsCountBadge">-</span>
           </div>
         </div>
-        <div class="grid-2" style="margin-bottom:0;">
-          <div>
-            <table>
-              <thead><tr><th>Objeto FIR</th><th>Cant.</th><th>Misiones</th></tr></thead>
-              <tbody id="itemsTable"><tr><td colspan="3">Cargando...</td></tr></tbody>
-            </table>
-          </div>
-          <div>
-            <h3 style="margin:0 0 8px; font-size:14px; color:var(--sand);">Objetivos multi-opción / equipamiento</h3>
-            <div id="choiceContainer" style="font-size:13px; color:var(--muted);">Cargando...</div>
-          </div>
-        </div>
+        <table>
+          <thead><tr><th>Objeto FIR / Categoría</th><th>Cant.</th><th>Misiones (clic para ver)</th></tr></thead>
+          <tbody id="itemsTable"><tr><td colspan="3">Cargando...</td></tr></tbody>
+        </table>
       </div>
     </section>
 
@@ -981,18 +971,93 @@
       `;
     }
 
+    async function jumpToQuestInMisiones(questName, statusHint) {
+      if (!questName) return;
+      const targetScope = statusHint === 'Completada' ? 'completed' : (statusHint === 'Activa' ? 'active' : 'all');
+      state.prioScope = targetScope;
+      state.prioGoal = 'all';
+      state.prioSortCol = 'default';
+      const scopeSel = document.getElementById('prioScopeSelect');
+      if (scopeSel) scopeSel.value = targetScope;
+      const goalSel = document.getElementById('prioGoalSelect');
+      if (goalSel) goalSel.value = 'all';
+      const searchIn = document.getElementById('prioSearchInput');
+      if (searchIn) searchIn.value = questName;
+      switchTab('prioridades');
+      await loadPriorities();
+      // Auto-expand "Ver ruta" for the clicked quest if it's the top exact match
+      const routeBtn = document.querySelector('#prioTable .btn-route');
+      if (routeBtn) routeBtn.click();
+    }
+
     function renderItems() {
       const items = state.itemsData;
       const tbody = document.getElementById('itemsTable');
-      const choiceEl = document.getElementById('choiceContainer');
       const countBadge = document.getElementById('itemsCountBadge');
       if (!items || !tbody) return;
 
       const qFilter = (document.getElementById('itemsSearchInput')?.value || '').trim().toLowerCase();
-      let list = Array.from(items.items || []);
+
+      // Unified list: exact FIR items + multi-option/variant FIR objectives (e.g. "any Ushanka hat")
+      const exactRows = (items.items || []).map(it => ({
+        isChoice: false,
+        item_name: it.item_name,
+        subtitle: '',
+        variantCount: 1,
+        all_completed: Boolean(it.all_completed),
+        remaining_count: Number(it.remaining_count || 0),
+        completed_count: Number(it.completed_count || 0),
+        total_count: Number(it.total_count || 0),
+        active_count: Number(it.active_count || 0),
+        quests: it.quests || []
+      }));
+
+      const choiceRows = (items.choice_objectives || []).map(co => {
+        const st = co.status || co.scope || 'Activa';
+        const isDone = st === 'Completada';
+        const cnt = Number(co.count || 1);
+        const samples = (co.sample_items || []).slice(0, 4);
+        const rawDesc = String(co.description || '');
+        const cleanTitle = rawDesc
+          .replace(/^Find the item(s)? in raid:\s*/i, '')
+          .replace(/^Hand over (the )?(found in raid )?(item(s)?:?\s*)?/i, '')
+          .replace(/\s+in raid$/i, '')
+          .trim() || samples.join(' / ');
+        const titleCap = cleanTitle ? (cleanTitle.charAt(0).toUpperCase() + cleanTitle.slice(1)) : 'Ítem multi-opción';
+        return {
+          isChoice: true,
+          item_name: titleCap,
+          subtitle: samples.length ? ('Ej: ' + samples.join(', ') + (co.eligible_item_count > samples.length ? ` (+${co.eligible_item_count - samples.length} más)` : '')) : '',
+          variantCount: Number(co.eligible_item_count || samples.length || 2),
+          all_completed: isDone,
+          remaining_count: isDone ? 0 : cnt,
+          completed_count: isDone ? cnt : 0,
+          total_count: cnt,
+          active_count: st === 'Activa' ? cnt : 0,
+          quests: [{
+            quest_id: co.quest_id,
+            quest_name: co.quest_name,
+            trader: co.trader,
+            status: st,
+            count: cnt
+          }]
+        };
+      });
+
+      let list = exactRows.concat(choiceRows);
+      // Sort unified list: incomplete first -> active first -> exact before broad category -> remaining desc -> name
+      list.sort((a, b) => {
+        if (a.all_completed !== b.all_completed) return a.all_completed ? 1 : -1;
+        if ((b.active_count > 0) !== (a.active_count > 0)) return b.active_count > 0 ? 1 : -1;
+        if (a.isChoice !== b.isChoice) return a.isChoice ? 1 : -1;
+        if (b.remaining_count !== a.remaining_count) return b.remaining_count - a.remaining_count;
+        return String(a.item_name || '').localeCompare(String(b.item_name || ''), 'es', { sensitivity: 'base' });
+      });
+
       if (qFilter) {
         list = list.filter(it =>
           (it.item_name || '').toLowerCase().includes(qFilter) ||
+          (it.subtitle || '').toLowerCase().includes(qFilter) ||
           (it.quests || []).some(q => (q.quest_name || '').toLowerCase().includes(qFilter) || (q.trader || '').toLowerCase().includes(qFilter))
         );
       }
@@ -1002,7 +1067,7 @@
         const done = list.filter(x => x.all_completed).length;
         const fac = items.faction_applied && items.faction_applied !== 'Any' ? (' · ' + items.faction_applied) : '';
         countBadge.textContent = state.itemsScope === 'completed'
-          ? `${done} ítems completados${fac}`
+          ? `${done} completados${fac}`
           : `${rem} pendientes · ${done} tachados${fac}`;
       }
 
@@ -1021,43 +1086,45 @@
 
         const questChips = (it.quests || []).map(q => {
           const st = q.status || q.scope || 'Activa';
+          const qAttr = `data-qname="${esc(q.quest_name)}" data-qstatus="${esc(st)}"`;
           if (st === 'Completada') {
-            return `<span class="quest-chip quest-chip-done" title="Misión completada (${esc(q.trader)})">✓ ${esc(q.quest_name)} (x${q.count})</span>`;
+            return `<button type="button" class="quest-chip quest-chip-done fir-jump-quest" ${qAttr} style="cursor:pointer;" title="Ir a ${esc(q.quest_name)} en Misiones (${esc(q.trader)})">✓ ${esc(q.quest_name)} (x${q.count})</button>`;
           }
           if (st === 'Activa') {
-            return `<span class="quest-chip" style="border-color:var(--sand);" title="Misión activa (${esc(q.trader)})">● ${esc(q.quest_name)} (x${q.count})</span>`;
+            return `<button type="button" class="quest-chip fir-jump-quest" ${qAttr} style="border-color:var(--sand); cursor:pointer;" title="Ir a ${esc(q.quest_name)} en Misiones (${esc(q.trader)})">● ${esc(q.quest_name)} (x${q.count})</button>`;
           }
-          return `<span class="quest-chip" style="opacity:0.8;" title="Misión futura (${esc(q.trader)})">○ ${esc(q.quest_name)} (x${q.count})</span>`;
+          return `<button type="button" class="quest-chip fir-jump-quest" ${qAttr} style="opacity:0.85; cursor:pointer;" title="Ir a ${esc(q.quest_name)} en Misiones (${esc(q.trader)})">○ ${esc(q.quest_name)} (x${q.count})</button>`;
         }).join(' ');
 
-        return `<tr style="${isDone ? 'opacity:0.7;' : ''}">
-          <td class="${isDone ? 'item-done' : ''}"><b>${esc(it.item_name)}</b></td>
+        const variantBadge = it.isChoice
+          ? ` <span class="tag" title="Acepta cualquiera de estas ${it.variantCount} variantes">${it.variantCount} variantes</span>`
+          : '';
+        const subHtml = it.subtitle
+          ? `<div style="font-size:11px; color:var(--muted); margin-top:2px;">${esc(it.subtitle)}</div>`
+          : '';
+
+        return `<tr style="${isDone ? 'opacity:0.72;' : ''}">
+          <td>
+            <span class="${isDone ? 'item-done' : ''}"><b>${esc(it.item_name)}</b></span>${variantBadge}
+            ${subHtml}
+          </td>
           <td style="white-space:nowrap;">${qtyHtml}</td>
           <td>${questChips}</td>
         </tr>`;
       }).join('') || '<tr><td colspan="3" style="color:var(--muted);">Sin ítems FIR para este filtro.</td></tr>';
 
-      const choices = (items.choice_objectives || []).filter(co =>
-        !qFilter ||
-        (co.quest_name || '').toLowerCase().includes(qFilter) ||
-        (co.description || '').toLowerCase().includes(qFilter)
-      );
-      if (choiceEl) {
-        choiceEl.innerHTML = choices.map(co => {
-          const isDone = (co.status || co.scope) === 'Completada';
-          return `<div class="map-block" style="${isDone ? 'opacity:0.65;' : ''}">
-            <b class="${isDone ? 'item-done' : ''}">${isDone ? '✓ ' : ''}${esc(co.quest_name)}</b> (${esc(co.trader)}) —
-            <span class="tag ${isDone ? 'ok' : 'warn'}">x${co.count}</span>
-            <div style="color:var(--muted); margin-top:4px; font-size:12px;">${esc(co.description || (co.sample_items || []).join(', '))}</div>
-          </div>`;
-        }).join('') || 'Sin objetivos multi-opción para este filtro.';
-      }
+      tbody.querySelectorAll('.fir-jump-quest').forEach(btn => {
+        btn.addEventListener('click', () => {
+          jumpToQuestInMisiones(btn.dataset.qname, btn.dataset.qstatus);
+        });
+      });
     }
 
     async function loadItems() {
-      const scope = state.itemsScope || 'active';
-      const kappa = state.itemsKappa ? 'true' : 'false';
-      const items = await safeApi(`/api/items?mode=${encodeURIComponent(state.mode)}&fir_only=true&scope=${encodeURIComponent(scope)}&kappa_only=${kappa}`);
+      const sel = state.itemsScope || 'active';
+      const apiScope = sel === 'kappa' ? 'all' : sel;
+      const kappa = sel === 'kappa' ? 'true' : 'false';
+      const items = await safeApi(`/api/items?mode=${encodeURIComponent(state.mode)}&fir_only=true&scope=${encodeURIComponent(apiScope)}&kappa_only=${kappa}`);
       if (items) {
         state.itemsData = items;
         renderItems();
@@ -1307,18 +1374,17 @@
       state.itemsScope = e.target.value;
       loadItems();
     });
-    document.getElementById('itemsKappaChk').addEventListener('change', (e) => {
-      state.itemsKappa = Boolean(e.target.checked);
-      loadItems();
-    });
     document.getElementById('itemsSearchInput').addEventListener('input', renderItems);
 
     async function refreshModeViews() {
       renderSummary();
+      const itSel = state.itemsScope || 'active';
+      const itApiScope = itSel === 'kappa' ? 'all' : itSel;
+      const itKappa = itSel === 'kappa' ? 'true' : 'false';
       const [rp, prio, items, recent] = await Promise.all([
         api('/api/raid-plan?mode=' + encodeURIComponent(state.mode)),
         api('/api/prioritize?mode=' + encodeURIComponent(state.mode) + '&scope=' + encodeURIComponent(state.prioScope || 'active') + '&goal=' + encodeURIComponent(state.prioGoal || 'all') + '&limit=600'),
-        api('/api/items?mode=' + encodeURIComponent(state.mode) + '&fir_only=true&scope=' + encodeURIComponent(state.itemsScope || 'active') + '&kappa_only=' + (state.itemsKappa ? 'true' : 'false')),
+        api('/api/items?mode=' + encodeURIComponent(state.mode) + '&fir_only=true&scope=' + encodeURIComponent(itApiScope) + '&kappa_only=' + itKappa),
         api('/api/recent?days=30&mode=' + encodeURIComponent(state.mode))
       ]);
       state.raidPlan = rp;
