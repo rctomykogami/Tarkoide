@@ -1636,9 +1636,12 @@ class TarkoideConsolidator:
             ev_mode = str(ev.get("Modo", ""))
             qid = str(ev.get("MisionID", ""))
             ev_name = str(ev.get("Evento", ""))
+            qname, qname_src = self._resolve_name(ev_mode, qid)
+            # Ignore non-catalog operational (daily/weekly) quests in recent activity
+            if self.rich_catalog and qname_src == "Sin catalogo":
+                continue
             if ev_name in counts:
                 counts[ev_name] += 1
-            qname, _ = self._resolve_name(ev_mode, qid)
             q_obj = self._by_mode_and_id.get((ev_mode, qid))
             timeline.append(
                 {

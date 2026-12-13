@@ -325,12 +325,18 @@ def create_http_server(
                 ignored_profiles=cfg.ignored_profiles,
             )
             eff_allowed = guard_raw.get("effective_allowed_profiles")
+            valid_cat_ids = (
+                {str(k).lower() for k in (load_rich_catalog_cached_only("regular", cache_dir=cache_dir) or {}).keys()}
+                | {str(k).lower() for k in (load_rich_catalog_cached_only("pvp-season", cache_dir=cache_dir) or {}).keys()}
+            )
             blocked_cnt = 0
             for ev in discovery.events:
                 if eff_allowed is not None and (
                     ev.perfil not in eff_allowed or eff_allowed[ev.perfil] != ev.modo
                 ):
                     blocked_cnt += 1
+                    continue
+                if valid_cat_ids and ev.mision_id.lower() not in valid_cat_ids:
                     continue
                 sem = (
                     ev.perfil,
@@ -994,6 +1000,8 @@ def create_http_server(
                     token = get_valid_access_token(cfg.google_client_id, cfg.google_client_secret)
                     resolved_logs = find_eft_logs_root(logs_dir or cfg.logs_dir or None)
                     rich = load_rich_catalog_cached_only("regular", cache_dir=cache_dir)
+                    rich_szn = load_rich_catalog_cached_only("pvp-season", cache_dir=cache_dir)
+                    valid_ids = {str(k).lower() for k in (rich or {}).keys()} | {str(k).lower() for k in (rich_szn or {}).keys()}
                     seed_evs = None
                     try:
                         sf = find_sync_folder(sync_dir or cfg.sync_dir or None)
@@ -1011,6 +1019,7 @@ def create_http_server(
                         seed_events=seed_evs,
                         trusted_profiles=cfg.trusted_profiles,
                         ignored_profiles=cfg.ignored_profiles,
+                        valid_quest_ids=valid_ids or None,
                     )
                     if not dry:
                         if cfg.sync_backend != "google_oauth":
@@ -1276,6 +1285,8 @@ def create_http_server(
                         access_tok = get_valid_access_token(cfg.google_client_id, cfg.google_client_secret)
                         resolved_logs = find_eft_logs_root(logs_dir or cfg.logs_dir or None)
                         rich = load_rich_catalog_cached_only("regular", cache_dir=cache_dir)
+                        rich_szn = load_rich_catalog_cached_only("pvp-season", cache_dir=cache_dir)
+                        valid_ids = {str(k).lower() for k in (rich or {}).keys()} | {str(k).lower() for k in (rich_szn or {}).keys()}
                         gres = sync_local_logs_directly_to_sheets(
                             access_token=access_tok,
                             spreadsheet_id=cfg.spreadsheet_id,
@@ -1284,6 +1295,7 @@ def create_http_server(
                             dry_run=not publish,
                             trusted_profiles=cfg.trusted_profiles,
                             ignored_profiles=cfg.ignored_profiles,
+                            valid_quest_ids=valid_ids or None,
                         )
                         if publish:
                             _sync_portable_pmc_profile(cfg, access_token=access_tok, prefer_push=False)

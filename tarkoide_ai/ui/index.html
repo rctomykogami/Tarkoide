@@ -317,6 +317,7 @@
   <header>
     <div class="brand">
       <h1>TARKOIDE</h1>
+      <span class="tag" id="appVersionBadge" style="font-size:10px; opacity:0.85;">v1.0.0-beta.2.0</span>
       <button type="button" class="account-slot" id="accountSlotBtn" title="Ver o editar nombre, prestigio y nivel de tu cuenta">
         <b id="accSlotName">Cuenta PMC</b>
         <span class="account-prestige" id="accSlotPrestige">P0</span>
@@ -867,9 +868,13 @@
             <div class="map-block">
               <div class="row" style="justify-content:space-between; margin-bottom:6px;">
                 <div>
-                  <b>${q.wiki_link ? `<a href="${esc(q.wiki_link)}" target="_blank">${esc(q.name)}</a>` : esc(q.name)}</b>
+                  <button type="button" class="raid-jump-quest" data-qname="${esc(q.name)}" style="background:none; border:none; padding:0; color:var(--text); font-weight:700; font-size:13px; cursor:pointer; text-align:left;" title="Abrir esta misión en Misiones">${esc(q.name)}</button>
                   <span style="color:var(--muted); font-size:12px;"> · ${esc(q.trader)}</span>
                   ${q.kappa_required ? '<span class="tag kappa" style="margin-left:6px;">Kappa</span>' : ''}
+                </div>
+                <div class="row" style="margin:0; gap:8px;">
+                  <button type="button" class="raid-jump-quest" data-qname="${esc(q.name)}" style="padding:3px 8px; font-size:11px;">Ver ruta</button>
+                  ${q.wiki_link ? `<a href="${esc(q.wiki_link)}" target="_blank" style="font-size:12px;">Wiki</a>` : ''}
                 </div>
               </div>
               <ul style="margin:4px 0 0 18px; padding:0; font-size:12px; color:var(--text);">
@@ -877,6 +882,9 @@
               </ul>
             </div>
           `).join('');
+        box.querySelectorAll('.raid-jump-quest').forEach(btn => {
+          btn.addEventListener('click', () => jumpToQuestInMisiones(btn.dataset.qname, 'Activa'));
+        });
         return;
       }
 
@@ -930,11 +938,14 @@
         return `<div class="map-block">
           <div class="row" style="justify-content:space-between; margin-bottom:6px;">
             <div>
-              <b>${q.wiki_link ? `<a href="${esc(q.wiki_link)}" target="_blank">${esc(q.name)}</a>` : esc(q.name)}</b>
+              <button type="button" class="raid-jump-quest" data-qname="${esc(q.name)}" style="background:none; border:none; padding:0; color:var(--text); font-weight:700; font-size:13px; cursor:pointer; text-align:left;" title="Abrir esta misión en Misiones">${esc(q.name)}</button>
               <span style="color:var(--muted); font-size:12px;"> · ${esc(q.trader)}</span>
               ${q.kappa_required ? '<span class="tag kappa" style="margin-left:6px;">Kappa</span>' : ''}
             </div>
-            ${q.wiki_link ? `<a href="${esc(q.wiki_link)}" target="_blank" style="font-size:12px;">Wiki</a>` : ''}
+            <div class="row" style="margin:0; gap:8px;">
+              <button type="button" class="raid-jump-quest" data-qname="${esc(q.name)}" style="padding:3px 8px; font-size:11px;">Ver ruta</button>
+              ${q.wiki_link ? `<a href="${esc(q.wiki_link)}" target="_blank" style="font-size:12px;">Wiki</a>` : ''}
+            </div>
           </div>
           <ul style="margin:4px 0 0 18px; padding:0; font-size:12px; color:var(--text);">
             ${objs.map(o => {
@@ -969,6 +980,9 @@
         </div>
         ${questsHtml || '<p style="color:var(--muted);">Sin misiones para ese filtro.</p>'}
       `;
+      box.querySelectorAll('.raid-jump-quest').forEach(btn => {
+        btn.addEventListener('click', () => jumpToQuestInMisiones(btn.dataset.qname, 'Activa'));
+      });
     }
 
     async function jumpToQuestInMisiones(questName, statusHint) {
@@ -1703,7 +1717,7 @@
 
     async function loadAll() {
       try {
-        const [summary, sync, cfg, startup, gstat, onb, acc, tt, guard] = await Promise.all([
+        const [summary, sync, cfg, startup, gstat, onb, acc, tt, guard, health] = await Promise.all([
           safeApi('/api/summary'),
           safeApi('/api/sync-status'),
           safeApi('/api/config'),
@@ -1712,8 +1726,13 @@
           safeApi('/api/onboarding'),
           safeApi('/api/account'),
           safeApi('/api/apps/tarkovtracker/status'),
-          safeApi('/api/profiles/guard')
+          safeApi('/api/profiles/guard'),
+          safeApi('/health')
         ]);
+        if (health && health.version) {
+          const vb = document.getElementById('appVersionBadge');
+          if (vb) vb.textContent = 'v' + health.version;
+        }
         state.summary = summary;
         state.sync = sync;
         if (acc) renderAccountSlot(acc);

@@ -827,6 +827,7 @@ def sync_local_logs_directly_to_sheets(
     seed_events: Optional[List[Dict[str, Any]]] = None,
     trusted_profiles: Optional[Dict[str, str]] = None,
     ignored_profiles: Optional[List[str]] = None,
+    valid_quest_ids: Optional[set] = None,
 ) -> Dict[str, Any]:
     """Direct bidirectional Drive-free sync between local EFT logs and Google Sheets API v4."""
     call = api_fn or _api_request
@@ -942,7 +943,11 @@ def sync_local_logs_directly_to_sheets(
                     blocked_count += 1
         guard_report["blocked_events_count"] = blocked_count
         scanned = len(allowed_events)
+        operational_skipped = 0
         for ev in allowed_events:
+            if valid_quest_ids and ev.mision_id.lower() not in valid_quest_ids:
+                operational_skipped += 1
+                continue
             sem = (
                 ev.perfil,
                 ev.modo,
