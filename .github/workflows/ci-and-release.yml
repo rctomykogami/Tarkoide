@@ -50,14 +50,15 @@ jobs:
           .\.venv_build\Scripts\pip.exe install -r requirements-build.txt
 
       - name: Inject Desktop OAuth client JSON from GitHub Secret (optional)
-        if: ${{ secrets.TARKOIDE_OAUTH_CLIENT_JSON != '' }}
         shell: pwsh
         env:
           OAUTH_JSON: ${{ secrets.TARKOIDE_OAUTH_CLIENT_JSON }}
         run: |
-          $dir = Join-Path $env:LOCALAPPDATA "TarkoideDesktop"
-          New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          [IO.File]::WriteAllText((Join-Path $dir "oauth_client.json"), $env:OAUTH_JSON, [Text.UTF8Encoding]::new($false))
+          if (-not [string]::IsNullOrWhiteSpace($env:OAUTH_JSON)) {
+            $dir = Join-Path $env:LOCALAPPDATA "TarkoideDesktop"
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            [IO.File]::WriteAllText((Join-Path $dir "oauth_client.json"), $env:OAUTH_JSON, [Text.UTF8Encoding]::new($false))
+          }
 
       - name: Build TARKOIDE Portable ZIP
         shell: pwsh
