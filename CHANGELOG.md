@@ -2,6 +2,23 @@
 
 Todas las novedades relevantes de **TARKOIDE** siguen [Semantic Versioning](https://semver.org/).
 
+## [v1.0.0-beta.2.1] — 2026-12-15
+
+Modo Local Autónomo (cero dependencia de Google) + Checklist Pre-Raid + Ítems FIR unificados.
+
+### Agregado
+- **Modo Local Autónomo (por defecto en instalaciones nuevas):** TARKOIDE funciona 100 % sin cuenta de Google ni nube obligatoria, guardando tu progreso de forma atómica en `local_db.json` (o `TarkoideData/local_db.json` en Modo Portable) con la misma Protección Multi-PC, filtro anti-operacionales, Escáner OCR local y servidor MCP/IA.
+- **3 vías claras de funcionamiento:**
+  1. **Modo Local autónomo** (0 cuentas, 100 % offline).
+  2. **Modo Local + TarkovTracker** (sincronización bidireccional automática sin usar Google).
+  3. **Google Sheets / Drive directo** (100 % opcional; migración automática sin duplicados desde `local_db.json` o de vuelta a Modo Local).
+- **Respaldos portables (`.json`):** botones de **Exportar respaldo (`.json`)** e **Importar respaldo (`.json`)** (aditivo y sin duplicados, incluyendo perfil PMC) para mover o resguardar tu progreso entre PCs sin cuentas.
+- **Checklist Pre-Raid por mapa:** reemplaza *Plan de Raids* con selector por mapa y 3 tarjetas tácticas (**Llaves**, **Marcadores e ítems a plantar**, **Equipo/Armas/Horario**) + misiones clickeables hacia **`Ver ruta`**.
+
+### Corregido y mejorado
+- **Ítems FIR unificados y exactos:** corrige el doble conteo (`findItem + giveItem`) y la duplicación BEAR/USEC, integra variantes multi-opción en una tabla única, agrega selector de alcance (*Activas / Completadas / Todas / Solo Kappa*), tacha automáticamente las misiones completadas y hace clickeables los chips de misiones.
+- **Limpieza de misiones operacionales:** las misiones diarias/semanales fuera de catálogo se omiten al sincronizar logs y en *Actividad reciente*.
+
 ## [v1.0.0-beta.2.0] — 2026-12-13
 
 Primera beta portable completa lista para pruebas multi-PC (evolución directa desde `Agent2 Preview v16`).
