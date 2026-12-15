@@ -29,9 +29,17 @@ from typing import Dict, List, Optional
 
 from . import APP_NAME, __version__
 from .config import load_config
+from .consolidator import TarkoideConsolidator
 from .http_api import create_http_server
+from .local_db import sync_local_logs_to_local_db
 from .mcp_server import run_stdio_server
-from .multi_pc import default_ai_exports_dir, run_multi_pc_cycle
+from .multi_pc import (
+    default_ai_exports_dir,
+    export_universal_ai_bundle,
+    find_eft_logs_root,
+    run_multi_pc_cycle,
+)
+from .store import load_rich_catalog_cached_only
 
 try:
     import winreg  # type: ignore[import-not-found]
@@ -260,13 +268,38 @@ def run_desktop_tray_app(
         while not stop_event.is_set():
             try:
                 live_cfg = load_config()
-                run_multi_pc_cycle(
-                    logs_dir=live_cfg.logs_dir or None,
-                    sync_dir=live_cfg.sync_dir or None,
-                    publish=bool(live_cfg.auto_publish_sync),
-                    export_dir=default_ai_exports_dir(),
-                    write_status=True,
-                )
+                if live_cfg.sync_backend == "local":
+                    resolved_logs = find_eft_logs_root(live_cfg.logs_dir or None)
+                    rich = load_rich_catalog_cached_only("regular")
+                    rich_szn = load_rich_catalog_cached_only("pvp-season")
+                    valid_ids = {str(k).lower() for k in (rich or {}).keys()} | {
+                        str(k).lower() for k in (rich_szn or {}).keys()
+                    }
+                    lres = sync_local_logs_to_local_db(
+                        logs_root=resolved_logs,
+                        trusted_profiles=live_cfg.trusted_profiles,
+                        ignored_profiles=live_cfg.ignored_profiles,
+                        valid_quest_ids=valid_ids or None,
+                        dry_run=not bool(live_cfg.auto_publish_sync),
+                    )
+                    if lres.get("events_appended", 0) > 0:
+                        try:
+                            c_now = TarkoideConsolidator.from_sync_folder(allow_network_catalog=False)
+                            export_universal_ai_bundle(
+                                c_now,
+                                default_ai_exports_dir(),
+                                also_sync_drive_ai=False,
+                            )
+                        except Exception:  # noqa: BLE001
+                            pass
+                elif live_cfg.sync_backend == "tarkoide_sync":
+                    run_multi_pc_cycle(
+                        logs_dir=live_cfg.logs_dir or None,
+                        sync_dir=live_cfg.sync_dir or None,
+                        publish=bool(live_cfg.auto_publish_sync),
+                        export_dir=default_ai_exports_dir(),
+                        write_status=True,
+                    )
                 interval = max(15, int(live_cfg.watch_interval_seconds or 60))
             except Exception:  # noqa: BLE001
                 interval = 60

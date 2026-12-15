@@ -42,7 +42,7 @@ class TarkoideConfig:
     schema_version: int = 1
     default_mode: str = "Regular"  # Regular | PvpSeason
     logs_dir: str = ""  # Empty = auto-detect Steam/BSG
-    sync_backend: str = "tarkoide_sync"  # "tarkoide_sync" | "google_oauth"
+    sync_backend: str = "local"  # "local" | "google_oauth" | "tarkoide_sync"
     sync_dir: str = ""  # Empty = auto-detect TarkoideSync in Drive
     spreadsheet_id: str = ""
     spreadsheet_title: str = "Tarkoide"

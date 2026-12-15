@@ -25,6 +25,8 @@ backups/
 *.lnk
 *.bundle
 cloud_cache.json
+local_db.json
+tarkoide-backup-*.json
 config.json
 multi_pc_status.json
 *.db

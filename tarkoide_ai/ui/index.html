@@ -353,13 +353,13 @@
       <div class="card" id="accountGuardBanner" style="display:none; margin-bottom:16px; border-color:var(--sand); background:rgba(212,195,160,0.08);"></div>
       <div class="card" id="onboardingCard" style="margin-bottom:16px; border-color:var(--border-hi);">
         <div class="row" style="justify-content:space-between; margin-bottom:8px;">
-          <h2 style="margin:0;">Asistente rápido de vinculación (3 pasos · cero fricción)</h2>
+          <h2 style="margin:0;">Asistente rápido (funciona 100 % sin cuentas · nube opcional)</h2>
           <span class="tag" id="onboardingBadge">Verificando...</span>
         </div>
         <div class="grid-4" style="margin-bottom:0;" id="onboardingSteps"></div>
       </div>
       <div class="grid-4">
-        <div class="card"><div class="kpi-label">Eventos en nube</div><div class="kpi-val" id="kpiTotal">-</div><div class="kpi-sub" id="kpiReceipt">Verificando recibo...</div></div>
+        <div class="card"><div class="kpi-label" id="kpiTotalLabel">Eventos guardados</div><div class="kpi-val" id="kpiTotal">-</div><div class="kpi-sub" id="kpiReceipt">Verificando estado...</div></div>
         <div class="card"><div class="kpi-label">Misiones activas</div><div class="kpi-val" id="kpiActive">-</div><div class="kpi-sub" id="kpiModeLabel">-</div></div>
         <div class="card"><div class="kpi-label">Completadas</div><div class="kpi-val" id="kpiDone">-</div><div class="kpi-sub" id="kpiObserved">-</div></div>
         <div class="card"><div class="kpi-label">Pendientes en esta PC</div><div class="kpi-val" id="kpiUnsynced">-</div><div class="kpi-sub" id="kpiHost">-</div></div>
@@ -501,7 +501,7 @@
 
           <h3>¿Usás ChatGPT, Claude, Gemini o DeepSeek (web o celular)?</h3>
           <p style="color:var(--muted); margin-top:0; font-size:12px;">
-            TARKOIDE mantiene actualizado <code>TARKOIDE_Estado_IA.md</code> en tu Google Drive (y la pestaña <code>T2_VistaIA</code> en Google Sheets) para consultarlo desde el celular o la web. En PC también podés copiar todo con un clic y pegarlo con <code>Ctrl+V</code> en cualquier chat.
+            Funciona <b>100 % en Modo Local</b> sin cuentas: copiá tu progreso en un clic y pegalo con <code>Ctrl+V</code> en cualquier chat (o abrí el resumen <code>.md</code> / <code>.csv</code>). Si además conectás Google (opcional), TARKOIDE actualiza automáticamente <code>TARKOIDE_Estado_IA.md</code> en tu Drive.
           </p>
           <div class="row">
             <button class="primary" id="btnCopyForAnyAI2">Copiar progreso para pegar en cualquier IA</button>
@@ -521,9 +521,20 @@
         </div>
 
         <div class="card">
-          <h2>Tu nube de Google y Windows</h2>
+          <h2>Almacenamiento, Respaldos y Nube (Opcional)</h2>
           <div class="map-block" id="cloudSimpleSummary" style="font-size:13px;">
-            Verificando conexión con Google...
+            Verificando modo de almacenamiento...
+          </div>
+          <div class="map-block" style="margin-top:10px;">
+            <div style="font-size:12px; font-weight:600; color:var(--sand); margin-bottom:6px;">Respaldo portable (.json) — ideal para cambiar de PC sin Google</div>
+            <div style="font-size:12px; color:var(--muted); margin-bottom:8px;">
+              Exportá tu historial completo en un solo archivo <code>.json</code> o importá un respaldo previo (siempre aditivo, sin duplicados).
+            </div>
+            <div class="row" style="margin:0;">
+              <a class="tag ok" href="/api/backup/export" style="padding:7px 11px;">Exportar respaldo (.json)</a>
+              <button id="btnImportBackup">Importar respaldo (.json)</button>
+              <button id="btnSwitchLocal" style="display:none;">Volver a Modo Local autónomo</button>
+            </div>
           </div>
           <div class="row" style="margin-top:12px;">
             <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
@@ -540,9 +551,9 @@
           <div id="cfgStatus" style="font-size:12px; color:var(--muted); margin-bottom:10px;"></div>
 
           <details style="margin-top:10px; border-top:1px solid var(--border); padding-top:10px;">
-            <summary style="cursor:pointer; color:var(--sand); font-size:13px; font-weight:600;">Configuración paso a paso: conectar Google directo (sin Drive Desktop ni Apps Script)</summary>
+            <summary style="cursor:pointer; color:var(--sand); font-size:13px; font-weight:600;">Vía avanzada (100 % opcional): conectar Google Sheets / Drive directo</summary>
             <p style="color:var(--muted); font-size:12px; margin:8px 0 10px;">
-              Con estos 3 pasos TARKOIDE crea sola tu planilla en Google Sheets, sube tus misiones y actualiza <code>TARKOIDE_Estado_IA.md</code> en tu Drive automáticamente cada vez que la abrís (solo se configura una vez por PC).
+              Solo si querés tu propia planilla en Google Sheets y <code>TARKOIDE_Estado_IA.md</code> en tu Drive. Si preferís no usar Google, TARKOIDE ya funciona completo en <b>Modo Local autónomo</b> o con <b>TarkovTracker</b> (pestaña <i>Vincular Apps</i>).
             </p>
             <div class="map-block">
               <div class="row" style="justify-content:space-between;margin-bottom:4px;">
@@ -583,10 +594,11 @@
                 Sube tus misiones a <code>T2_Eventos</code>, genera <code>T2_VistaIA</code> y sube <code>TARKOIDE_Estado_IA.md</code> a Drive. Luego queda 100% automático al abrir TARKOIDE.
               </div>
               <div class="field" style="margin-bottom:8px;">
-                <label>Modo de sincronización activo</label>
+                <label>Modo de almacenamiento / sincronización activo</label>
                 <select id="cfgBackend">
-                  <option value="tarkoide_sync">Automático con Google Drive instalado (TarkoideSync)</option>
+                  <option value="local">Modo Local autónomo (recomendado · sin Google)</option>
                   <option value="google_oauth">Conexión directa con Google API (sin Drive Desktop)</option>
+                  <option value="tarkoide_sync">Automático con Google Drive instalado (TarkoideSync)</option>
                 </select>
               </div>
               <div class="row">
@@ -772,10 +784,21 @@
       const catActive = catCounts.Activa ?? m.status_counts.Activa ?? 0;
       const catDone = catCounts.Completada ?? m.status_counts.Completada ?? 0;
       const catObserved = m.catalog_quests_observed ?? m.distinct_quests_observed ?? 0;
+      const isLocal = Boolean(
+        s.source_type === 'local_db' || (st && st.storage_mode === 'local')
+      );
+      const lblTotal = document.getElementById('kpiTotalLabel');
+      if (lblTotal) lblTotal.textContent = isLocal ? 'Eventos locales' : 'Eventos en nube';
       document.getElementById('kpiTotal').textContent = s.total_events;
-      document.getElementById('kpiReceipt').textContent = s.sheets_receipt_verified
-        ? ('Recibo Sheets OK · ' + (s.sheets_imported_utc || '').slice(0, 19).replace('T', ' '))
-        : 'Recibo Sheets pendiente';
+      if (isLocal) {
+        document.getElementById('kpiReceipt').textContent = (st && st.portable_mode)
+          ? 'Base local portable (TarkoideData) · 0 dependencias'
+          : 'Base local autónoma (local_db.json) · 0 dependencias';
+      } else {
+        document.getElementById('kpiReceipt').textContent = s.sheets_receipt_verified
+          ? ('Recibo Sheets OK · ' + (s.sheets_imported_utc || '').slice(0, 19).replace('T', ' '))
+          : 'Recibo Sheets pendiente';
+      }
       document.getElementById('kpiActive').textContent = catActive;
       document.getElementById('kpiModeLabel').textContent = 'Aceptadas en ' + state.mode + ' · ' + m.events + ' eventos';
       document.getElementById('kpiDone').textContent = catDone;
@@ -792,7 +815,10 @@
         document.getElementById('kpiHost').textContent = `${hostName} · ${sessOk}/${sessTot} sesiones`;
         const dot = document.getElementById('syncDot');
         const txt = document.getElementById('syncText');
-        if (unsynced === 0 && st.sheets_receipt_verified) {
+        if (isLocal && unsynced === 0) {
+          dot.className = 'dot ok';
+          txt.textContent = 'Base local (' + (st.cloud_total_events ?? s.total_events) + ' ev)';
+        } else if (unsynced === 0 && st.sheets_receipt_verified) {
           dot.className = 'dot ok';
           txt.textContent = 'Sincronizado (' + (st.cloud_total_events ?? s.total_events) + ' ev)';
         } else {
@@ -802,7 +828,7 @@
         document.getElementById('multiPcDetails').innerHTML = `
           <div><b>Equipo:</b> ${esc(hostName)}</div>
           <div><b>Logs EFT:</b> <code>${esc(logsPath)}</code></div>
-          <div><b>Nube / Sync:</b> <code>${esc(st.sync_dir || '-')}</code></div>
+          <div><b>Almacenamiento:</b> <code>${esc(st.sync_dir || '-')}</code></div>
           <div><b>Snapshot SHA-256:</b> <code>${esc(shaShort)}</code></div>
           <div><b>Estado:</b> <span class="tag ok">${esc(st.action_taken || 'ok')}</span></div>
         `;
@@ -1430,17 +1456,41 @@
     function renderOnboardingAndClients(onb) {
       if (!onb) return;
       const badge = document.getElementById('onboardingBadge');
-      badge.textContent = onb.all_ready ? 'Todo vinculado' : 'Configuración pendiente';
+      badge.textContent = onb.all_ready ? 'Listo para jugar' : 'Configuración pendiente';
       badge.className = onb.all_ready ? 'tag ok' : 'tag warn';
+
+      const sm = onb.storage_mode || 'local';
+      const storageBadgeTxt = sm === 'google_oauth'
+        ? 'Google activo'
+        : (sm === 'tarkoide_sync' ? 'TarkoideSync' : (onb.portable_mode ? 'Portable activo' : 'Local activo'));
+      const storageDesc = sm === 'google_oauth'
+        ? 'Google Sheets directo activo (nube propia)'
+        : (sm === 'tarkoide_sync'
+            ? 'Carpeta TarkoideSync detectada'
+            : 'Base local autónoma (sin cuentas ni Google)');
+
+      const ttOk = Boolean(onb.tarkovtracker_connected);
+      const aiOk = Boolean(onb.ai_connected);
+      const step3Badge = (ttOk && aiOk)
+        ? 'Tracker + IA'
+        : (ttOk ? 'TarkovTracker' : (aiOk ? 'IA conectada' : 'Opcional'));
+      const step3Class = (ttOk || aiOk) ? 'ok' : '';
+      const step3Desc = (ttOk && aiOk)
+        ? 'TarkovTracker e IA local vinculados'
+        : (ttOk
+            ? 'Sincronizado con TarkovTracker · IA opcional'
+            : (aiOk
+                ? 'IA MCP vinculada · TarkovTracker opcional'
+                : 'Conectá TarkovTracker, Google o tu IA cuando quieras'));
 
       document.getElementById('onboardingSteps').innerHTML = `
         <div class="map-block" style="margin:0;">
           <div class="row" style="justify-content:space-between;margin-bottom:4px;">
-            <b>1. Nube Google</b>
-            <span class="tag ${onb.cloud_ready ? 'ok' : 'warn'}">${onb.cloud_ready ? 'Conectado' : 'Pendiente'}</span>
+            <b>1. Almacenamiento</b>
+            <span class="tag ok">${esc(storageBadgeTxt)}</span>
           </div>
-          <div style="font-size:12px;color:var(--muted);">${onb.cloud_mode === 'google_oauth' ? 'Google OAuth directo activo' : (onb.cloud_mode === 'tarkoide_sync' ? 'TarkoideSync detectado' : 'Conectá tu cuenta Google')}</div>
-          ${!onb.cloud_ready ? '<button style="margin-top:8px;" onclick="switchTab(\'ia\')">Configurar Google</button>' : ''}
+          <div style="font-size:12px;color:var(--muted);">${esc(storageDesc)}</div>
+          ${sm === 'local' ? '<button style="margin-top:8px;" onclick="switchTab(\'ia\')">Respaldo / Google (opcional)</button>' : ''}
         </div>
         <div class="map-block" style="margin:0;">
           <div class="row" style="justify-content:space-between;margin-bottom:4px;">
@@ -1452,11 +1502,14 @@
         </div>
         <div class="map-block" style="margin:0;">
           <div class="row" style="justify-content:space-between;margin-bottom:4px;">
-            <b>3. Conectar IA (MCP)</b>
-            <span class="tag ${onb.ai_connected ? 'ok' : 'warn'}">${onb.ai_connected ? 'Conectada' : '1 clic'}</span>
+            <b>3. Nube e IA (Opcional)</b>
+            <span class="tag ${step3Class}">${esc(step3Badge)}</span>
           </div>
-          <div style="font-size:12px;color:var(--muted);">${onb.ai_connected ? 'Al menos 1 IA vinculada' : 'Vinculá Antigravity/Claude/Cursor'}</div>
-          ${!onb.ai_connected ? '<button class="primary" style="margin-top:8px;" onclick="switchTab(\'ia\')">Conectar IA en 1 clic</button>' : ''}
+          <div style="font-size:12px;color:var(--muted);">${esc(step3Desc)}</div>
+          ${(!ttOk || !aiOk) ? `<div class="row" style="margin:8px 0 0; gap:6px;">
+            ${!ttOk ? '<button style="padding:4px 8px; font-size:11px;" onclick="switchTab(\'apps\')">TarkovTracker</button>' : ''}
+            ${!aiOk ? '<button class="primary" style="padding:4px 8px; font-size:11px;" onclick="switchTab(\'ia\')">Conectar IA</button>' : ''}
+          </div>` : ''}
         </div>
       `;
 
@@ -1778,12 +1831,23 @@
         }
 
         const cloudBox = document.getElementById('cloudSimpleSummary');
-        if (summary && summary.sheets_receipt_verified) {
-          cloudBox.innerHTML = `<span class="tag ok">Conectado</span> <b>${summary.total_events} eventos</b> sincronizados con tu Google Sheet (recibo verificado).`;
-        } else if (gstat && gstat.signed_in) {
+        const activeBackend = (cfg && cfg.sync_backend) || 'local';
+        const btnSwitchLocal = document.getElementById('btnSwitchLocal');
+        if (btnSwitchLocal) {
+          btnSwitchLocal.style.display = activeBackend !== 'local' ? 'inline-block' : 'none';
+        }
+        const evCount = summary ? summary.total_events : 0;
+        if (activeBackend === 'google_oauth' && summary && summary.sheets_receipt_verified) {
+          cloudBox.innerHTML = `<span class="tag ok">Vía 3 · Google Sheets directo</span> <b>${evCount} eventos</b> sincronizados con tu planilla (recibo verificado).`;
+        } else if (activeBackend === 'google_oauth' && gstat && gstat.signed_in) {
           cloudBox.innerHTML = `<span class="tag ok">Google conectado</span> Planilla: <code>${esc(gstat.spreadsheet_id || 'pendiente')}</code>`;
+        } else if (activeBackend === 'tarkoide_sync' && summary && summary.sheets_receipt_verified) {
+          cloudBox.innerHTML = `<span class="tag ok">TarkoideSync activo</span> <b>${evCount} eventos</b> sincronizados vía Drive local.`;
+        } else if (tt && tt.connected) {
+          cloudBox.innerHTML = `<span class="tag ok">Vía 2 · Local + TarkovTracker</span> <b>${evCount} eventos</b> en tu PC sincronizados con TarkovTracker (sin Google).`;
         } else {
-          cloudBox.innerHTML = `<span class="tag warn">Pendiente</span> Abrí Configuración avanzada abajo para iniciar sesión con Google.`;
+          const where = (sync && sync.portable_mode) ? 'TarkoideData/local_db.json' : 'local_db.json';
+          cloudBox.innerHTML = `<span class="tag ok">Vía 1 · Modo Local autónomo</span> <b>${evCount} eventos</b> guardados en tu PC (<code>${where}</code> · sin cuentas ni Google).`;
         }
 
         if (cfg) {
@@ -1791,7 +1855,7 @@
             state.mode = cfg.default_mode;
             document.getElementById('modeSelect').value = cfg.default_mode;
           }
-          document.getElementById('cfgBackend').value = cfg.sync_backend || 'tarkoide_sync';
+          document.getElementById('cfgBackend').value = cfg.sync_backend || 'local';
           document.getElementById('cfgSheetId').value = cfg.spreadsheet_id || '';
           document.getElementById('cfgLogsDir').value = cfg.logs_dir || '';
         }
@@ -1860,8 +1924,45 @@
     }
 
     document.getElementById('btnSyncNow').addEventListener('click', async () => {
-      showLoading('Sincronizando con la nube...', 'Leyendo logs locales y actualizando estado');
+      showLoading('Sincronizando progreso...', 'Leyendo logs locales de Escape from Tarkov y actualizando estado');
       try { await runLiveSync(true); } finally { hideLoading(); }
+    });
+
+    document.getElementById('btnImportBackup').addEventListener('click', async () => {
+      showLoading('Importando respaldo (.json)...', 'Elegí tu archivo de respaldo para combinarlo sin duplicados');
+      try {
+        const res = await api('/api/backup/import', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: '{}'
+        });
+        if (res && res.cancelled) return;
+        toast(`Respaldo importado: +${res.imported_count} eventos (${res.duplicates_skipped} repetidos omitidos · total ${res.total_events_after})`);
+        await loadAll();
+      } catch (err) {
+        toast('Error al importar respaldo: ' + err.message);
+      } finally {
+        hideLoading();
+      }
+    });
+
+    document.getElementById('btnSwitchLocal').addEventListener('click', async () => {
+      const ok = confirm('¿Querés pasar a Modo Local autónomo? TARKOIDE copiará tu historial actual a local_db.json para que no pierdas ningún dato y funcionará 100 % sin depender de Google.');
+      if (!ok) return;
+      showLoading('Activando Modo Local autónomo...', 'Respaldando eventos en local_db.json');
+      try {
+        const res = await api('/api/storage/use-local', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: '{}'
+        });
+        toast(`Modo Local autónomo activo (${res.cloud_total_events || 0} eventos guardados en tu PC)`);
+        await loadAll();
+      } catch (err) {
+        toast('Error al cambiar a Modo Local: ' + err.message);
+      } finally {
+        hideLoading();
+      }
     });
 
     document.getElementById('btnSaveCfg').addEventListener('click', async () => {
@@ -2200,7 +2301,7 @@
               .map(cb => window._lastTtDiffs[Number(cb.dataset.idx)])
               .filter(Boolean);
             if (!chosen.length) { toast('Seleccioná al menos 1 misión'); return; }
-            showLoading('Importando misiones desde TarkovTracker...', 'Guardando sin duplicados en TARKOIDE y Google Sheets');
+            showLoading('Importando misiones desde TarkovTracker...', 'Guardando sin duplicados en TARKOIDE');
             try {
               const applied = await api('/api/actions/ocr-apply', {
                 method: 'POST',

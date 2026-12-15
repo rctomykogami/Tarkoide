@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from .config import default_app_data_dir, load_config
+from .local_db import empty_local_snapshot, load_local_db_snapshot
 from .store import (
     LoadedSnapshot,
     NameCatalog,
@@ -134,31 +135,60 @@ class TarkoideConsolidator:
         allow_network_catalog: bool = False,
         refresh_catalog: bool = False,
         cache_dir: Optional[Path] = None,
+        app_dir: Optional[Path] = None,
     ) -> "TarkoideConsolidator":
-        folder = find_sync_folder(sync_folder)
-        cache_path = (cache_dir or default_app_data_dir()) / "cloud_cache.json"
-        prefer_google_cache = False
-        if sync_folder is None:
-            try:
-                prefer_google_cache = load_config().sync_backend == "google_oauth"
-            except Exception:  # noqa: BLE001
-                prefer_google_cache = False
-
-        cache_snap = load_cloud_cache_snapshot(cache_path) if cache_path.is_file() else None
-        if prefer_google_cache and cache_snap is not None:
-            snapshot = cache_snap
-            name_catalogs = load_name_catalogs(folder) if folder is not None else {}
-        elif folder is not None:
+        if sync_folder is not None:
+            folder = find_sync_folder(sync_folder)
+            if folder is None:
+                raise FileNotFoundError(f"Carpeta TarkoideSync no encontrada: {sync_folder}")
             snapshot = load_latest_snapshot(folder)
             name_catalogs = load_name_catalogs(folder)
-        elif cache_snap is not None:
-            snapshot = cache_snap
-            name_catalogs = {}
         else:
-            raise FileNotFoundError(
-                "No se encontro TarkoideSync ni cache local de Google Sheets. "
-                "Inicia sesion con Google en Configuracion o define TARKOIDE_SYNC_DIR."
-            )
+            resolved_app_dir = app_dir or default_app_data_dir()
+            backend = "local"
+            cfg_sync_dir = None
+            try:
+                cfg = load_config(resolved_app_dir)
+                backend = str(cfg.sync_backend or "local").strip() or "local"
+                cfg_sync_dir = cfg.sync_dir or None
+            except Exception:  # noqa: BLE001
+                backend = "local"
+                cfg_sync_dir = None
+
+            folder = find_sync_folder(cfg_sync_dir)
+            cache_path = resolved_app_dir / "cloud_cache.json"
+            cache_snap = load_cloud_cache_snapshot(cache_path) if cache_path.is_file() else None
+            local_snap = load_local_db_snapshot(resolved_app_dir)
+
+            snapshot: Optional[LoadedSnapshot] = None
+            name_catalogs = {}
+
+            if backend == "google_oauth":
+                if cache_snap is not None:
+                    snapshot = cache_snap
+                    name_catalogs = load_name_catalogs(folder) if folder is not None else {}
+                elif local_snap is not None:
+                    snapshot = local_snap
+                elif folder is not None:
+                    snapshot = load_latest_snapshot(folder)
+                    name_catalogs = load_name_catalogs(folder)
+            elif backend == "tarkoide_sync":
+                if folder is not None:
+                    snapshot = load_latest_snapshot(folder)
+                    name_catalogs = load_name_catalogs(folder)
+                elif cache_snap is not None:
+                    snapshot = cache_snap
+                elif local_snap is not None:
+                    snapshot = local_snap
+            else:
+                # Autonomous local mode (default for new installs): never requires Google or Drive!
+                if local_snap is not None:
+                    snapshot = local_snap
+                else:
+                    snapshot = empty_local_snapshot(resolved_app_dir)
+
+            if snapshot is None:
+                snapshot = empty_local_snapshot(resolved_app_dir)
         rich_by_mode: Dict[str, Dict[str, Dict[str, Any]]] = {}
         for cat_mode in ("regular", "pvp-season"):
             if allow_network_catalog or refresh_catalog:

@@ -39,6 +39,13 @@ from tarkoide_ai.google_cloud import (
 from tarkoide_ai.http_api import create_http_server
 from tarkoide_ai.hydrator import HydrationSafetyError, hydrate_core_from_snapshot
 from tarkoide_ai.log_reader import compute_huella, evaluate_profile_guard, scan_eft_logs
+from tarkoide_ai.local_db import (
+    apply_ocr_reconciliation_to_local_db,
+    export_local_db_backup,
+    import_local_db_backup,
+    load_local_db_snapshot,
+    sync_local_logs_to_local_db,
+)
 from tarkoide_ai.mcp_server import TarkoideMCPServer
 from tarkoide_ai.merger import (
     SYNC2_NOTE,
@@ -1790,6 +1797,245 @@ class TestTarkoideAI(unittest.TestCase):
         self.assertEqual(len(cl["gear_requirements"]), 1)
         self.assertIn("22:00–05:00", cl["gear_requirements"][0]["requirement"])
         self.assertIn("Ushanka", cl["gear_requirements"][0]["requirement"])
+
+    def test_autonomous_local_mode_logs_ocr_guard_and_backup_roundtrip(self) -> None:
+        # 1. Brand-new config defaults to autonomous local mode (zero Google dependency)
+        fresh_cfg = TarkoideConfig()
+        self.assertEqual(fresh_cfg.sync_backend, "local")
+
+        with tempfile.TemporaryDirectory() as td:
+            app_dir = Path(td) / "app_data"
+            app_dir.mkdir(parents=True, exist_ok=True)
+            logs_root = Path(td) / "EFT_Logs"
+
+            # Fresh consolidator on brand-new PC MUST succeed with 0 events (never FileNotFoundError!)
+            c_empty = TarkoideConsolidator.from_sync_folder(
+                sync_folder=None, allow_network_catalog=False, app_dir=app_dir
+            )
+            self.assertEqual(c_empty.snapshot.source_type, "local_db")
+            self.assertEqual(c_empty.snapshot.total_events, 0)
+
+            # Create synthetic EFT session with 1 catalog quest + 1 operational quest
+            sess1 = logs_root / "log_2026.12.15_10-00-00_1.0.0"
+            sess1.mkdir(parents=True, exist_ok=True)
+            q_cat = "a" * 24
+            q_op = "f" * 24
+            (sess1 / "2026.12.15_10-00-00 application_000.log").write_text(
+                "\n".join(
+                    [
+                        "2026-12-15 10:00:00.000|Info|application|Session mode: Regular",
+                        "2026-12-15 10:00:05.000|Info|application|ProfileId: PlayerLocal AccountId: 111",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            (sess1 / "2026.12.15_10-00-00 push-notifications_000.log").write_text(
+                f'2026-12-15 10:01:00.000|Info|push-notifications|Got notification | ChatMessageReceived {{"message":{{"type":10,"templateId":"{q_cat}"}}}}\n'
+                f'2026-12-15 10:02:00.000|Info|push-notifications|Got notification | ChatMessageReceived {{"message":{{"type":10,"templateId":"{q_op}"}}}}\n',
+                encoding="utf-8",
+            )
+
+            # 2. Sync local logs -> local_db.json (operational quest skipped cleanly!)
+            res1 = sync_local_logs_to_local_db(
+                logs_root=logs_root,
+                app_dir=app_dir,
+                valid_quest_ids={q_cat},
+                dry_run=False,
+            )
+            self.assertEqual(res1["events_appended"], 1)
+            self.assertEqual(res1["operational_skipped"], 1)
+            self.assertEqual(res1["total_events_after"], 1)
+
+            # Repeat sync is strictly idempotent (0 duplicates)
+            res2 = sync_local_logs_to_local_db(
+                logs_root=logs_root,
+                app_dir=app_dir,
+                valid_quest_ids={q_cat},
+                dry_run=False,
+            )
+            self.assertEqual(res2["events_appended"], 0)
+            self.assertEqual(res2["duplicates_skipped"], 1)
+
+            # 3. OCR / TarkovTracker additive reconciliation into local_db.json
+            q_ocr = "b" * 24
+            ocr1 = apply_ocr_reconciliation_to_local_db(
+                mode="Regular",
+                updates=[{"quest_id": q_ocr, "target_status": "Completada"}],
+                app_dir=app_dir,
+                dry_run=False,
+            )
+            self.assertEqual(ocr1["applied_count"], 1)
+            self.assertEqual(ocr1["total_events_after"], 2)
+
+            # Idempotent re-apply
+            ocr2 = apply_ocr_reconciliation_to_local_db(
+                mode="Regular",
+                updates=[{"quest_id": q_ocr, "target_status": "Completada"}],
+                app_dir=app_dir,
+                dry_run=False,
+            )
+            self.assertEqual(ocr2["applied_count"], 0)
+            self.assertEqual(ocr2["skipped_count"], 1)
+
+            # 4. Shared-PC fail-closed guard on a brand-new PC with 2 different EFT accounts
+            sess2 = logs_root / "log_2026.12.15_11-00-00_1.0.0"
+            sess2.mkdir(parents=True, exist_ok=True)
+            (sess2 / "2026.12.15_11-00-00 application_000.log").write_text(
+                "\n".join(
+                    [
+                        "2026-12-15 11:00:00.000|Info|application|Session mode: Regular",
+                        "2026-12-15 11:00:05.000|Info|application|ProfileId: FriendLocal AccountId: 222",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            (sess2 / "2026.12.15_11-00-00 push-notifications_000.log").write_text(
+                f'2026-12-15 11:01:00.000|Info|push-notifications|Got notification | ChatMessageReceived {{"message":{{"type":12,"templateId":"{q_cat}"}}}}\n',
+                encoding="utf-8",
+            )
+            shared_dir = Path(td) / "shared_pc_app"
+            shared_dir.mkdir(parents=True, exist_ok=True)
+            res_shared = sync_local_logs_to_local_db(
+                logs_root=logs_root,
+                app_dir=shared_dir,
+                valid_quest_ids={q_cat},
+                dry_run=False,
+            )
+            self.assertTrue(res_shared["account_guard"]["needs_selection"])
+            self.assertEqual(res_shared["events_appended"], 0)
+
+            # 5. Export portable JSON backup -> Import into a second PC (0 duplicates on re-import)
+            backup_doc = export_local_db_backup(
+                app_dir=app_dir,
+                profile={"name": "TestPMC", "level": 33, "prestige": 1, "faction": "USEC"},
+            )
+            self.assertEqual(backup_doc["TotalEventos"], 2)
+
+            pc2_dir = Path(td) / "pc2_app"
+            pc2_dir.mkdir(parents=True, exist_ok=True)
+            imp1 = import_local_db_backup(backup_doc, app_dir=pc2_dir)
+            self.assertEqual(imp1["imported_count"], 2)
+            self.assertEqual(imp1["total_events_after"], 2)
+            self.assertEqual(imp1["restored_profile"]["name"], "TestPMC")
+
+            imp2 = import_local_db_backup(backup_doc, app_dir=pc2_dir)
+            self.assertEqual(imp2["imported_count"], 0)
+            self.assertEqual(imp2["duplicates_skipped"], 2)
+
+            snap_pc2 = load_local_db_snapshot(pc2_dir)
+            self.assertIsNotNone(snap_pc2)
+            self.assertEqual(snap_pc2.total_events, 2)
+
+    def test_http_autonomous_local_mode_end_to_end(self) -> None:
+        import os
+
+        with tempfile.TemporaryDirectory() as td:
+            app_dir = Path(td) / "fresh_app"
+            app_dir.mkdir(parents=True, exist_ok=True)
+            cache_dir = Path(td) / "cache"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            logs_root = Path(td) / "EFT_Logs"
+            sess = logs_root / "log_2026.12.15_12-00-00_1.0.0"
+            sess.mkdir(parents=True, exist_ok=True)
+            q_a = "1" * 24
+            q_b = "2" * 24
+            (sess / "2026.12.15_12-00-00 application_000.log").write_text(
+                "\n".join(
+                    [
+                        "2026-12-15 12:00:00.000|Info|application|Session mode: Regular",
+                        "2026-12-15 12:00:05.000|Info|application|ProfileId: FreshUser AccountId: 999",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            (sess / "2026.12.15_12-00-00 push-notifications_000.log").write_text(
+                f'2026-12-15 12:05:00.000|Info|push-notifications|Got notification | ChatMessageReceived {{"message":{{"type":10,"templateId":"{q_a}"}}}}\n',
+                encoding="utf-8",
+            )
+            # Minimal cached catalog so no network calls are needed and q_a is recognized
+            (cache_dir / "tarkovdev_tasks_regular.json").write_text(
+                json.dumps({"tasks": {q_a: {"id": q_a, "name": "Debut", "trader": {"name": "Prapor"}}, q_b: {"id": q_b, "name": "Shortage", "trader": {"name": "Therapist"}}}}),
+                encoding="utf-8",
+            )
+            (cache_dir / "tarkovdev_tasks_pvp-season.json").write_text(
+                json.dumps({"tasks": {}}),
+                encoding="utf-8",
+            )
+
+            prev_env = os.environ.get("TARKOIDE_APP_DATA")
+            os.environ["TARKOIDE_APP_DATA"] = str(app_dir)
+            server = create_http_server(
+                host="127.0.0.1",
+                port=0,
+                logs_dir=str(logs_root),
+                cache_dir=cache_dir,
+            )
+            port = server.server_address[1]
+            t = threading.Thread(target=server.serve_forever, daemon=True)
+            t.start()
+            try:
+                base = f"http://127.0.0.1:{port}"
+
+                def _get(p: str) -> dict:
+                    with urllib.request.urlopen(base + p, timeout=5) as r:
+                        return json.loads(r.read().decode("utf-8"))
+
+                def _post(p: str, payload: dict) -> dict:
+                    req = urllib.request.Request(
+                        base + p,
+                        data=json.dumps(payload).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=5) as r:
+                        return json.loads(r.read().decode("utf-8"))
+
+                # 1. Onboarding works out of the box without Google!
+                onb = _get("/api/onboarding")
+                self.assertEqual(onb["storage_mode"], "local")
+                self.assertTrue(onb["storage_ready"])
+                self.assertTrue(onb["eft_detected"])
+                self.assertTrue(onb["all_ready"])
+
+                # 2. Sync status detects 1 unsynced local event
+                st0 = _get("/api/sync-status")
+                self.assertEqual(st0["storage_mode"], "local")
+                self.assertEqual(st0["unsynced_local_events"], 1)
+
+                # 3. POST /api/actions/sync writes to local_db.json with 0 Google calls
+                st1 = _post("/api/actions/sync", {"publish": True})
+                self.assertEqual(st1["storage_mode"], "local")
+                self.assertEqual(st1["cloud_total_events"], 1)
+                self.assertEqual(st1["unsynced_local_events"], 0)
+
+                # 4. GET /api/summary reads directly from local_db.json
+                summ = _get("/api/summary")
+                self.assertEqual(summ["source_type"], "local_db")
+                self.assertEqual(summ["total_events"], 1)
+
+                # 5. POST /api/actions/ocr-apply applies directly to local_db.json
+                ocr_res = _post(
+                    "/api/actions/ocr-apply",
+                    {"mode": "Regular", "updates": [{"quest_id": q_b, "target_status": "Completada"}]},
+                )
+                self.assertEqual(ocr_res["backend"], "local")
+                self.assertEqual(ocr_res["applied_count"], 1)
+                self.assertEqual(ocr_res["total_events_after"], 2)
+
+                # 6. Export + Import portable backup via HTTP (0 duplicates!)
+                bak = _get("/api/backup/export")
+                self.assertEqual(bak["TotalEventos"], 2)
+                imp = _post("/api/backup/import", {"backup": bak})
+                self.assertEqual(imp["imported_count"], 0)
+                self.assertEqual(imp["duplicates_skipped"], 2)
+                self.assertEqual(imp["total_events_after"], 2)
+            finally:
+                server.shutdown()
+                server.server_close()
+                if prev_env is None:
+                    os.environ.pop("TARKOIDE_APP_DATA", None)
+                else:
+                    os.environ["TARKOIDE_APP_DATA"] = prev_env
 
 
 if __name__ == "__main__":

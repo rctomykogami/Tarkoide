@@ -55,6 +55,14 @@ from .google_cloud import (
     write_vista_ia_to_sheet,
 )
 from .log_reader import evaluate_profile_guard, scan_eft_logs
+from .local_db import (
+    apply_ocr_reconciliation_to_local_db,
+    export_local_db_backup,
+    import_local_db_backup,
+    load_local_db_snapshot,
+    local_db_file_path,
+    sync_local_logs_to_local_db,
+)
 from .mcp_server import TarkoideMCPServer
 from .merger import apply_ocr_reconciliation
 from .multi_pc import (
@@ -381,7 +389,122 @@ def create_http_server(
             "local_sessions_total": sessions_total,
             "unsynced_local_events": unsynced,
             "action_taken": act,
+            "storage_mode": "google_oauth",
+            "local_db_active": False,
             "portable_mode": is_portable_mode(),
+            "account_guard": guard_summary,
+        }
+
+    def _build_local_db_sync_status(
+        cfg: TarkoideConfig,
+        action_override: Optional[str] = None,
+        unsynced_override: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        import socket
+
+        local_snap = load_local_db_snapshot(create_empty_fallback=True)
+        assert local_snap is not None
+        resolved_logs = find_eft_logs_root(logs_dir or cfg.logs_dir or None)
+        unsynced = 0
+        sessions_ok = 0
+        sessions_total = 0
+        guard_summary: Dict[str, Any] = {
+            "status": "no_logs",
+            "needs_selection": False,
+            "matched_accounts_count": 0,
+            "foreign_accounts_count": 0,
+            "unacknowledged_foreign_count": 0,
+            "blocked_events_count": 0,
+            "local_accounts": [],
+            "message": "No se detectaron logs locales de Escape from Tarkov en esta PC.",
+        }
+        if resolved_logs is not None:
+            existing_ids = {str(e["EventoID"]) for e in local_snap.events}
+            existing_sem = {
+                (
+                    str(e["Perfil"]),
+                    str(e["Modo"]),
+                    str(e["MisionID"]),
+                    int(e["Tipo"]),
+                    str(e["FechaLog"]).replace(".", "-", 2)[:19],
+                )
+                for e in local_snap.events
+            }
+            known_profiles = {
+                str(e["Perfil"]): str(e["Modo"])
+                for e in local_snap.events
+                if e.get("Perfil") and e.get("Modo")
+            }
+            discovery = scan_eft_logs(resolved_logs, allowed_profiles=None)
+            sessions_ok = discovery.sessions_ok
+            sessions_total = discovery.sessions_total
+            guard_raw = evaluate_profile_guard(
+                local_accounts=discovery.accounts_summary,
+                cloud_profiles=known_profiles,
+                trusted_profiles=cfg.trusted_profiles,
+                ignored_profiles=cfg.ignored_profiles,
+            )
+            eff_allowed = guard_raw.get("effective_allowed_profiles")
+            valid_cat_ids = (
+                {str(k).lower() for k in (load_rich_catalog_cached_only("regular", cache_dir=cache_dir) or {}).keys()}
+                | {str(k).lower() for k in (load_rich_catalog_cached_only("pvp-season", cache_dir=cache_dir) or {}).keys()}
+            )
+            blocked_cnt = 0
+            for ev in discovery.events:
+                if eff_allowed is not None and (
+                    ev.perfil not in eff_allowed or eff_allowed[ev.perfil] != ev.modo
+                ):
+                    blocked_cnt += 1
+                    continue
+                if valid_cat_ids and ev.mision_id.lower() not in valid_cat_ids:
+                    continue
+                sem = (
+                    ev.perfil,
+                    ev.modo,
+                    ev.mision_id,
+                    ev.tipo,
+                    ev.fecha_log.replace(".", "-", 2)[:19],
+                )
+                if ev.evento_id not in existing_ids and sem not in existing_sem:
+                    unsynced += 1
+            guard_summary = {
+                "status": guard_raw.get("status", "ok"),
+                "needs_selection": bool(guard_raw.get("needs_selection", False)),
+                "matched_accounts_count": int(guard_raw.get("matched_accounts_count", 0)),
+                "foreign_accounts_count": int(guard_raw.get("foreign_accounts_count", 0)),
+                "unacknowledged_foreign_count": int(guard_raw.get("unacknowledged_foreign_count", 0)),
+                "blocked_events_count": blocked_cnt,
+                "local_accounts": guard_raw.get("local_accounts") or [],
+                "message": str(guard_raw.get("message") or ""),
+            }
+        if unsynced_override is not None:
+            unsynced = unsynced_override
+        act = action_override or (
+            "profile_selection_required"
+            if guard_summary.get("needs_selection")
+            else ("local_up_to_date" if unsynced == 0 else f"pending_local_sync_{unsynced}")
+        )
+        portable = is_portable_mode()
+        return {
+            "host": socket.gethostname(),
+            "logs_dir": str(resolved_logs) if resolved_logs else None,
+            "eft_logs_dir": str(resolved_logs) if resolved_logs else None,
+            "sync_dir": (
+                "Base local (Portable · TarkoideData)"
+                if portable
+                else f"Base local ({local_db_file_path().name})"
+            ),
+            "cloud_snapshot_sha256": local_snap.snapshot_sha256,
+            "cloud_total_events": local_snap.total_events,
+            "sheets_receipt_verified": False,
+            "local_db_active": True,
+            "storage_mode": "local",
+            "local_sessions_ok": sessions_ok,
+            "local_sessions_scanned": sessions_ok,
+            "local_sessions_total": sessions_total,
+            "unsynced_local_events": unsynced,
+            "action_taken": act,
+            "portable_mode": portable,
             "account_guard": guard_summary,
         }
 
@@ -390,22 +513,39 @@ def create_http_server(
         resolved_logs = find_eft_logs_root(logs_dir or cfg.logs_dir or None)
         cloud_profiles: Dict[str, str] = {}
         try:
-            cache_snap = load_cloud_cache_snapshot(cloud_cache_file_path())
-            if cache_snap is not None:
-                cloud_profiles = {
-                    str(e["Perfil"]): str(e["Modo"])
-                    for e in cache_snap.events
-                    if e.get("Perfil") and e.get("Modo")
-                }
-            else:
-                sf = find_sync_folder(sync_dir or cfg.sync_dir or None)
-                if sf is not None:
-                    snap = load_latest_snapshot(sf)
+            if cfg.sync_backend == "local":
+                local_snap = load_local_db_snapshot()
+                if local_snap is not None:
                     cloud_profiles = {
                         str(e["Perfil"]): str(e["Modo"])
-                        for e in snap.events
+                        for e in local_snap.events
                         if e.get("Perfil") and e.get("Modo")
                     }
+            else:
+                cache_snap = load_cloud_cache_snapshot(cloud_cache_file_path())
+                if cache_snap is not None:
+                    cloud_profiles = {
+                        str(e["Perfil"]): str(e["Modo"])
+                        for e in cache_snap.events
+                        if e.get("Perfil") and e.get("Modo")
+                    }
+                else:
+                    sf = find_sync_folder(sync_dir or cfg.sync_dir or None)
+                    if sf is not None:
+                        snap = load_latest_snapshot(sf)
+                        cloud_profiles = {
+                            str(e["Perfil"]): str(e["Modo"])
+                            for e in snap.events
+                            if e.get("Perfil") and e.get("Modo")
+                        }
+                    else:
+                        local_snap = load_local_db_snapshot()
+                        if local_snap is not None:
+                            cloud_profiles = {
+                                str(e["Perfil"]): str(e["Modo"])
+                                for e in local_snap.events
+                                if e.get("Perfil") and e.get("Modo")
+                            }
         except Exception:  # noqa: BLE001
             cloud_profiles = {}
 
@@ -645,21 +785,38 @@ def create_http_server(
                 if path == "/api/onboarding":
                     cfg = load_config()
                     tok = load_saved_tokens()
+                    tt_saved = load_tracker_token()
                     sync_found = find_sync_folder(sync_dir or cfg.sync_dir or None)
                     logs_found = find_eft_logs_root(logs_dir or cfg.logs_dir or None)
                     ai_clients = detect_ai_clients()
                     any_ai_connected = any(cl["connected"] for cl in ai_clients)
-                    cloud_ready = bool(sync_found is not None or (tok is not None and cfg.spreadsheet_id))
+                    google_ready = bool(tok is not None and cfg.spreadsheet_id)
+                    if cfg.sync_backend == "google_oauth" and google_ready:
+                        storage_mode = "google_oauth"
+                    elif cfg.sync_backend == "tarkoide_sync" and sync_found is not None:
+                        storage_mode = "tarkoide_sync"
+                    else:
+                        storage_mode = "local"
+                    cloud_ready = bool(google_ready or sync_found is not None)
+                    storage_ready = True
                     self._send_json(
                         HTTPStatus.OK,
                         {
+                            "storage_mode": storage_mode,
+                            "storage_ready": storage_ready,
                             "cloud_ready": cloud_ready,
-                            "cloud_mode": "google_oauth" if (tok and cfg.spreadsheet_id) else ("tarkoide_sync" if sync_found else "none"),
+                            "cloud_mode": (
+                                "google_oauth"
+                                if google_ready
+                                else ("tarkoide_sync" if sync_found else "local")
+                            ),
+                            "tarkovtracker_connected": tt_saved is not None,
+                            "portable_mode": is_portable_mode(),
                             "eft_detected": logs_found is not None,
                             "eft_logs_dir": str(logs_found) if logs_found else None,
                             "ai_connected": any_ai_connected,
                             "ai_clients": ai_clients,
-                            "all_ready": bool(cloud_ready and logs_found is not None and any_ai_connected),
+                            "all_ready": bool(storage_ready and logs_found is not None),
                         },
                     )
                     return
@@ -747,23 +904,60 @@ def create_http_server(
                     )
                     return
 
+                if path == "/api/backup/export":
+                    import time as _time
+
+                    cfg = load_config()
+                    c_now = _load()
+                    profile_meta = {
+                        "name": cfg.account_name,
+                        "level": cfg.account_level,
+                        "prestige": cfg.account_prestige,
+                        "faction": cfg.account_faction,
+                    }
+                    doc = export_local_db_backup(
+                        profile=profile_meta,
+                        fallback_events=c_now.snapshot.events,
+                    )
+                    stamp = _time.strftime("%Y%m%d-%H%M")
+                    raw_b = json.dumps(doc, ensure_ascii=False, indent=2).encode("utf-8")
+                    self._send_bytes(
+                        HTTPStatus.OK,
+                        "application/json; charset=utf-8",
+                        raw_b,
+                        extra_headers={
+                            "Content-Disposition": f'attachment; filename="tarkoide-backup-{stamp}.json"'
+                        },
+                    )
+                    return
+
                 if path == "/api/sync-status":
                     cfg = load_config()
                     tok = load_saved_tokens()
                     sync_found = find_sync_folder(sync_dir or cfg.sync_dir or None)
-                    if (cfg.sync_backend == "google_oauth" and tok is not None and cfg.spreadsheet_id) or sync_found is None:
+                    if cfg.sync_backend == "local":
+                        self._send_json(HTTPStatus.OK, _build_local_db_sync_status(cfg))
+                        return
+                    if cfg.sync_backend == "google_oauth" and tok is not None and cfg.spreadsheet_id:
                         direct_st = _build_google_direct_sync_status(cfg)
                         if direct_st is not None:
                             self._send_json(HTTPStatus.OK, direct_st)
                             return
+                    if cfg.sync_backend == "tarkoide_sync" and sync_found is not None:
+                        st = run_multi_pc_cycle(
+                            logs_dir=logs_dir or cfg.logs_dir or None,
+                            sync_dir=sync_dir or cfg.sync_dir or None,
+                            publish=False,
+                            write_status=False,
+                        )
+                        payload = asdict(st)
+                        payload["storage_mode"] = "tarkoide_sync"
+                        payload["local_db_active"] = False
+                        self._send_json(HTTPStatus.OK, payload)
+                        return
 
-                    st = run_multi_pc_cycle(
-                        logs_dir=logs_dir or cfg.logs_dir or None,
-                        sync_dir=sync_dir or cfg.sync_dir or None,
-                        publish=False,
-                        write_status=False,
-                    )
-                    self._send_json(HTTPStatus.OK, asdict(st))
+                    # Graceful fallback to autonomous local DB (never crashes without Google!)
+                    self._send_json(HTTPStatus.OK, _build_local_db_sync_status(cfg))
                     return
 
                 c = _load()
@@ -1020,13 +1214,19 @@ def create_http_server(
                     rich = load_rich_catalog_cached_only("regular", cache_dir=cache_dir)
                     rich_szn = load_rich_catalog_cached_only("pvp-season", cache_dir=cache_dir)
                     valid_ids = {str(k).lower() for k in (rich or {}).keys()} | {str(k).lower() for k in (rich_szn or {}).keys()}
-                    seed_evs = None
+                    seed_evs: list = []
+                    try:
+                        local_snap = load_local_db_snapshot()
+                        if local_snap is not None and local_snap.events:
+                            seed_evs.extend(local_snap.events)
+                    except Exception:  # noqa: BLE001
+                        pass
                     try:
                         sf = find_sync_folder(sync_dir or cfg.sync_dir or None)
                         if sf is not None:
-                            seed_evs = load_latest_snapshot(sf).events
+                            seed_evs.extend(load_latest_snapshot(sf).events)
                     except Exception:  # noqa: BLE001
-                        seed_evs = None
+                        pass
                     dry = bool(req_obj.get("dry_run", False))
                     res = sync_local_logs_directly_to_sheets(
                         access_token=token,
@@ -1034,7 +1234,7 @@ def create_http_server(
                         logs_root=resolved_logs,
                         rich_catalog=rich,
                         dry_run=dry,
-                        seed_events=seed_evs,
+                        seed_events=seed_evs or None,
                         trusted_profiles=cfg.trusted_profiles,
                         ignored_profiles=cfg.ignored_profiles,
                         valid_quest_ids=valid_ids or None,
@@ -1118,7 +1318,79 @@ def create_http_server(
 
                 if path == "/api/google/logout":
                     clear_tokens()
-                    self._send_json(HTTPStatus.OK, {"signed_in": False})
+                    cfg = load_config()
+                    if cfg.sync_backend == "google_oauth":
+                        cache_snap = load_cloud_cache_snapshot(cloud_cache_file_path())
+                        if cache_snap is not None and cache_snap.events:
+                            sync_local_logs_to_local_db(
+                                logs_root=None, seed_events=cache_snap.events, dry_run=False
+                            )
+                        cfg.sync_backend = "local"
+                        save_config(cfg)
+                    self._send_json(HTTPStatus.OK, {"signed_in": False, "sync_backend": cfg.sync_backend})
+                    return
+
+                if path == "/api/storage/use-local":
+                    cfg = load_config()
+                    migrated = 0
+                    cache_snap = load_cloud_cache_snapshot(cloud_cache_file_path())
+                    if cache_snap is not None and cache_snap.events:
+                        mres = sync_local_logs_to_local_db(
+                            logs_root=None, seed_events=cache_snap.events, dry_run=False
+                        )
+                        migrated = int(mres.get("events_appended", 0))
+                    else:
+                        sf = find_sync_folder(sync_dir or cfg.sync_dir or None)
+                        if sf is not None:
+                            try:
+                                snap = load_latest_snapshot(sf)
+                                mres = sync_local_logs_to_local_db(
+                                    logs_root=None, seed_events=snap.events, dry_run=False
+                                )
+                                migrated = int(mres.get("events_appended", 0))
+                            except Exception:  # noqa: BLE001
+                                pass
+                    cfg.sync_backend = "local"
+                    save_config(cfg)
+                    st_local = _build_local_db_sync_status(cfg)
+                    st_local["migrated_events"] = migrated
+                    self._send_json(HTTPStatus.OK, st_local)
+                    return
+
+                if path == "/api/backup/import":
+                    cfg = load_config()
+                    dry = bool(req_obj.get("dry_run", False))
+                    backup_doc = req_obj.get("backup")
+                    if not isinstance(backup_doc, dict):
+                        picked = pick_file_dialog(
+                            title="Elegi un respaldo de TARKOIDE (.json) para importar",
+                            initial_dir=Path.home() / "Downloads",
+                            filetypes=[("Respaldo TARKOIDE (*.json)", "*.json")],
+                        )
+                        if not picked:
+                            self._send_json(HTTPStatus.OK, {"imported": False, "cancelled": True})
+                            return
+                        backup_doc = json.loads(Path(picked).read_text(encoding="utf-8-sig"))
+                    res_imp = import_local_db_backup(backup_doc, dry_run=dry)
+                    restored_prof = res_imp.get("restored_profile") or {}
+                    if not dry and restored_prof:
+                        prof_changed = False
+                        if restored_prof.get("name") and not cfg.account_name:
+                            cfg.account_name = str(restored_prof["name"])
+                            prof_changed = True
+                        if int(restored_prof.get("level") or 0) > int(cfg.account_level or 0):
+                            cfg.account_level = int(restored_prof["level"])
+                            prof_changed = True
+                        if int(restored_prof.get("prestige") or 0) > int(cfg.account_prestige or 0):
+                            cfg.account_prestige = int(restored_prof["prestige"])
+                            prof_changed = True
+                        if restored_prof.get("faction") and not cfg.account_faction:
+                            cfg.account_faction = str(restored_prof["faction"])
+                            prof_changed = True
+                        if prof_changed:
+                            save_config(cfg)
+                    res_imp["imported"] = True
+                    self._send_json(HTTPStatus.OK, res_imp)
                     return
 
                 if path == "/api/account":
@@ -1344,14 +1616,60 @@ def create_http_server(
                         self._send_json(HTTPStatus.OK, full_st)
                         return
 
-                    st = run_multi_pc_cycle(
-                        logs_dir=logs_dir or cfg.logs_dir or None,
-                        sync_dir=sync_dir or cfg.sync_dir or None,
-                        publish=publish,
-                        export_dir=default_ai_exports_dir(),
-                        write_status=True,
+                    if cfg.sync_backend == "tarkoide_sync" and find_sync_folder(sync_dir or cfg.sync_dir or None) is not None:
+                        st = run_multi_pc_cycle(
+                            logs_dir=logs_dir or cfg.logs_dir or None,
+                            sync_dir=sync_dir or cfg.sync_dir or None,
+                            publish=publish,
+                            export_dir=default_ai_exports_dir(),
+                            write_status=True,
+                        )
+                        self._send_json(HTTPStatus.OK, asdict(st))
+                        return
+
+                    # Default autonomous Local Mode (zero Google / Drive dependency!)
+                    resolved_logs = find_eft_logs_root(logs_dir or cfg.logs_dir or None)
+                    rich = load_rich_catalog_cached_only("regular", cache_dir=cache_dir)
+                    rich_szn = load_rich_catalog_cached_only("pvp-season", cache_dir=cache_dir)
+                    valid_ids = {str(k).lower() for k in (rich or {}).keys()} | {
+                        str(k).lower() for k in (rich_szn or {}).keys()
+                    }
+                    lres = sync_local_logs_to_local_db(
+                        logs_root=resolved_logs,
+                        trusted_profiles=cfg.trusted_profiles,
+                        ignored_profiles=cfg.ignored_profiles,
+                        valid_quest_ids=valid_ids or None,
+                        dry_run=not publish,
                     )
-                    self._send_json(HTTPStatus.OK, asdict(st))
+                    if publish and lres.get("events_appended", 0) > 0:
+                        try:
+                            c_new = _load()
+                            export_universal_ai_bundle(
+                                c_new,
+                                default_ai_exports_dir(),
+                                also_sync_drive_ai=False,
+                            )
+                        except Exception:  # noqa: BLE001
+                            pass
+                    full_local = _build_local_db_sync_status(
+                        cfg,
+                        action_override=(
+                            "profile_selection_required"
+                            if (lres.get("account_guard") or {}).get("needs_selection")
+                            else (
+                                "local_up_to_date"
+                                if lres["events_appended"] == 0
+                                else f"local_db_+{lres['events_appended']}"
+                            )
+                        ),
+                        unsynced_override=0 if publish else lres["events_appended"],
+                    )
+                    full_local["local_sync"] = lres
+                    if publish and lres.get("events_appended", 0) > 0:
+                        tt_pushed = _maybe_auto_push_tarkovtracker(cfg)
+                        if tt_pushed is not None:
+                            full_local["tarkovtracker_pushed"] = tt_pushed
+                    self._send_json(HTTPStatus.OK, full_local)
                     return
 
                 if path == "/api/actions/pick-path":
@@ -1462,19 +1780,34 @@ def create_http_server(
                         self._send_json(HTTPStatus.OK, summary_res)
                         return
 
-                    folder = find_sync_folder(sync_dir or cfg.sync_dir or None)
-                    if folder is None:
-                        self._send_json(
-                            HTTPStatus.BAD_REQUEST,
-                            {"error": "No se encontro TarkoideSync ni sesion de Google activa para aplicar cambios."},
-                        )
-                        return
-                    base_snap = load_latest_snapshot(folder)
-                    summary_res, _, _ = apply_ocr_reconciliation(
-                        base_snapshot=base_snap,
+                    if cfg.sync_backend == "tarkoide_sync":
+                        folder = find_sync_folder(sync_dir or cfg.sync_dir or None)
+                        if folder is not None:
+                            base_snap = load_latest_snapshot(folder)
+                            summary_res, _, _ = apply_ocr_reconciliation(
+                                base_snapshot=base_snap,
+                                mode=mode_req,
+                                updates=updates,
+                                output_dir=folder,
+                                dry_run=dry_run,
+                            )
+                            if not dry_run and summary_res["applied_count"] > 0:
+                                try:
+                                    c_new = _load()
+                                    export_universal_ai_bundle(
+                                        c_new,
+                                        default_ai_exports_dir(),
+                                        also_sync_drive_ai=True,
+                                    )
+                                except Exception:  # noqa: BLE001
+                                    pass
+                            self._send_json(HTTPStatus.OK, summary_res)
+                            return
+
+                    # Autonomous Local Mode (default): apply OCR or TarkovTracker updates directly to local_db.json!
+                    summary_res = apply_ocr_reconciliation_to_local_db(
                         mode=mode_req,
                         updates=updates,
-                        output_dir=folder,
                         dry_run=dry_run,
                     )
                     if not dry_run and summary_res["applied_count"] > 0:
@@ -1483,10 +1816,13 @@ def create_http_server(
                             export_universal_ai_bundle(
                                 c_new,
                                 default_ai_exports_dir(),
-                                also_sync_drive_ai=True,
+                                also_sync_drive_ai=False,
                             )
                         except Exception:  # noqa: BLE001
                             pass
+                        tt_pushed = _maybe_auto_push_tarkovtracker(cfg)
+                        if tt_pushed is not None:
+                            summary_res["tarkovtracker_pushed"] = tt_pushed
                     self._send_json(HTTPStatus.OK, summary_res)
                     return
 
