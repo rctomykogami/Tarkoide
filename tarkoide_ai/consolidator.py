@@ -13,12 +13,14 @@ from .local_db import empty_local_snapshot, load_local_db_snapshot
 from .store import (
     LoadedSnapshot,
     NameCatalog,
+    enrich_objective_description,
     fetch_tarkov_dev_catalog,
     find_sync_folder,
     load_cloud_cache_snapshot,
     load_latest_snapshot,
     load_name_catalogs,
     load_rich_catalog_cached_only,
+    normalize_map_name,
 )
 
 EVENT_TYPE_TO_STATUS = {
@@ -250,24 +252,25 @@ class TarkoideConsolidator:
         trader = str(trader_obj.get("name") or "Desconocido")
 
         map_obj = task.get("map") or {}
-        primary_map = str(map_obj.get("name") or "Sin mapa unico")
+        primary_map = normalize_map_name(str(map_obj.get("name") or "")) or "Sin mapa unico"
 
-        maps_set: List[str] = []
-        if map_obj.get("name"):
-            maps_set.append(str(map_obj["name"]))
+        req_maps_set: List[str] = []
 
         objectives: List[Dict[str, Any]] = []
         for obj in task.get("objectives") or []:
             if not isinstance(obj, dict):
                 continue
-            obj_maps = [
-                str(m.get("name"))
-                for m in (obj.get("maps") or [])
-                if isinstance(m, dict) and m.get("name")
-            ]
-            for mname in obj_maps:
-                if mname not in maps_set:
-                    maps_set.append(mname)
+            obj_maps: List[str] = []
+            for m in obj.get("maps") or []:
+                raw_mn = str(m.get("name") or "") if isinstance(m, dict) else str(m or "")
+                cname = normalize_map_name(raw_mn)
+                if cname and cname not in obj_maps:
+                    obj_maps.append(cname)
+            is_opt = bool(obj.get("optional", False))
+            if not is_opt:
+                for mname in obj_maps:
+                    if mname not in req_maps_set:
+                        req_maps_set.append(mname)
 
             items_list: List[Dict[str, Any]] = []
             for it in obj.get("items") or []:
@@ -300,18 +303,28 @@ class TarkoideConsolidator:
                     }
                 )
 
+            otype = str(obj.get("type", ""))
+            desc = enrich_objective_description(
+                otype, str(obj.get("description", "")), items_list, obj.get("count")
+            )
             objectives.append(
                 {
                     "id": str(obj.get("id", "")),
-                    "type": str(obj.get("type", "")),
-                    "description": str(obj.get("description", "")),
-                    "optional": bool(obj.get("optional", False)),
+                    "type": otype,
+                    "description": desc,
+                    "optional": is_opt,
                     "maps": obj_maps,
                     "count": obj.get("count"),
                     "found_in_raid": obj.get("foundInRaid"),
                     "items": items_list,
                 }
             )
+
+        maps_set: List[str] = list(req_maps_set)
+        if not maps_set and primary_map not in ("Sin mapa unico", "Sin mapa", ""):
+            maps_set.append(primary_map)
+        if primary_map == "Sin mapa unico" and len(maps_set) == 1:
+            primary_map = maps_set[0]
 
         min_level = task.get("minPlayerLevel")
         kappa = task.get("kappaRequired")
@@ -500,19 +513,91 @@ class TarkoideConsolidator:
         map_bring: Dict[str, Dict[str, Dict[str, Any]]] = defaultdict(dict)
         map_gear: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
 
+        NON_MAP_RAID_TYPES = {"giveItem", "giveQuestItem", "traderLevel", "skill", "buildWeapon"}
+
+        def _format_plant_item_label(pitems: List[Dict[str, Any]], desc_text: str) -> str:
+            names: List[str] = []
+            for it in pitems:
+                if isinstance(it, dict) and it.get("name"):
+                    nm = str(it["name"]).strip()
+                    if nm and nm not in names:
+                        names.append(nm)
+            if not names:
+                return ""
+            if len(names) == 1:
+                return names[0]
+            low_all = [n.lower() for n in names]
+            if all("gunpowder" in n for n in low_all):
+                return "Gunpowder (cualquier tipo)"
+            if all("obdolbos" in n for n in low_all):
+                return "Obdolbos cocktail injector (1 o 2)"
+            if all("elcan specterdr" in n for n in low_all):
+                return "ELCAN SpecterDR 1x/4x scope (cualq. color)"
+            if all("grenade" in n for n in low_all):
+                return "Granada de mano (cualquier tipo)"
+            if all("7.62x51" in n for n in low_all):
+                return "Caja de munición 7.62x51mm (cualquier tipo)"
+            if "russian armor-piercing" in desc_text.lower():
+                return "Caja de munición AP rusa (cualquier tipo)"
+            if len(names) <= 3:
+                return " / ".join(names)
+            return f"{names[0]} (+{len(names) - 1} variantes)"
+
+        def _format_wearing_text(raw_obj: Dict[str, Any]) -> str:
+            wgroups = raw_obj.get("wearingGroups") or []
+            if isinstance(wgroups, list) and wgroups and isinstance(wgroups[0], list):
+                shared = [
+                    it
+                    for it in wgroups[0]
+                    if all(it in grp for grp in wgroups[1:])
+                ]
+                if shared and len(wgroups) > 1:
+                    alts: List[str] = []
+                    for grp in wgroups:
+                        rem = [x for x in grp if x not in shared]
+                        if rem:
+                            lbl = " + ".join(rem)
+                            if lbl not in alts:
+                                alts.append(lbl)
+                    alt_txt = ""
+                    if alts:
+                        shown = alts[:2]
+                        extra = f" (+{len(alts) - 2})" if len(alts) > 2 else ""
+                        alt_txt = f" + ({' / '.join(shown)}{extra})"
+                    return f"Vestir: {' + '.join(shared)}{alt_txt}"
+                if len(wgroups) == 1:
+                    return f"Vestir: {' + '.join(wgroups[0])}"
+                # Handle Cartesian gear combinations (e.g. Setup: any Ushanka + any Scav/JayPC vest)
+                if len(wgroups) > 1 and all(len(g) == 2 for g in wgroups):
+                    slot0 = list(dict.fromkeys(g[0] for g in wgroups))
+                    slot1 = list(dict.fromkeys(g[1] for g in wgroups))
+                    s0 = f"{slot0[0]} (+{len(slot0) - 1})" if len(slot0) > 1 else slot0[0]
+                    s1 = f"{slot1[0]} (+{len(slot1) - 1})" if len(slot1) > 1 else slot1[0]
+                    return f"Vestir: {s0} + {s1}"
+            wearing = [str(w) for w in (raw_obj.get("wearing") or []) if w]
+            if not wearing:
+                return ""
+            shown_w = wearing[:3]
+            extra_w = f" (+{len(wearing) - 3})" if len(wearing) > 3 else ""
+            return f"Vestir: {', '.join(shown_w)}{extra_w}"
+
         def _extract_obj_tactical(
             raw_obj: Dict[str, Any], target_m: str, q_name: str, q_trader: str
         ) -> Dict[str, Any]:
-            desc = str(raw_obj.get("description") or "")
             otype = str(raw_obj.get("type") or "")
+            raw_items = raw_obj.get("items") or []
             opt = bool(raw_obj.get("optional", False))
             cnt = int(raw_obj.get("count") or 1) if raw_obj.get("count") is not None else None
+            desc = enrich_objective_description(
+                otype, str(raw_obj.get("description") or ""), raw_items, cnt
+            )
             fir = bool(raw_obj.get("foundInRaid", raw_obj.get("found_in_raid", False)))
-            obj_maps = [
-                str(mp.get("name")) if isinstance(mp, dict) else str(mp)
-                for mp in (raw_obj.get("maps") or [])
-                if (mp.get("name") if isinstance(mp, dict) else mp)
-            ]
+            obj_maps: List[str] = []
+            for mp in raw_obj.get("maps") or []:
+                raw_mn = str(mp.get("name") or "") if isinstance(mp, dict) else str(mp or "")
+                cname = normalize_map_name(raw_mn)
+                if cname and cname not in obj_maps:
+                    obj_maps.append(cname)
 
             obj_keys_labels: List[str] = []
             obj_marker_label = ""
@@ -551,12 +636,12 @@ class TarkoideConsolidator:
                     if q_name not in bslot["quests"]:
                         bslot["quests"].append(q_name)
 
-                # 3. Plant items (bring into raid & stash)
+                # 3. Plant items (both exact items and multi-variant choices like Gunpowder / Obdolbos)
                 if otype == "plantItem":
                     pitems = raw_obj.get("items") or []
                     pqty = int(raw_obj.get("count") or 1)
-                    if len(pitems) == 1 and isinstance(pitems[0], dict) and pitems[0].get("name"):
-                        pname = str(pitems[0]["name"])
+                    pname = _format_plant_item_label(pitems, desc)
+                    if pname:
                         obj_plant_labels.append(f"{pname} x{pqty}" if pqty > 1 else pname)
                         bslot = map_bring[target_m].setdefault(
                             pname, {"item_name": pname, "count": 0, "kind": "Plantar", "quests": []}
@@ -566,16 +651,14 @@ class TarkoideConsolidator:
                             bslot["quests"].append(q_name)
 
                 # 4. Gear, Weapon & Time-of-day requirements
-                wearing = [str(w) for w in (raw_obj.get("wearing") or []) if w]
                 weapons = [str(w) for w in (raw_obj.get("usingWeapon") or []) if w]
                 w_total = int(raw_obj.get("usingWeaponCount") or len(weapons))
                 t_from = raw_obj.get("timeFromHour")
                 t_until = raw_obj.get("timeUntilHour")
                 gear_parts: List[str] = []
-                if wearing:
-                    shown_w = wearing[:3]
-                    extra_w = f" (+{len(wearing) - 3})" if len(wearing) > 3 else ""
-                    gear_parts.append(f"Vestir: {', '.join(shown_w)}{extra_w}")
+                wear_txt = _format_wearing_text(raw_obj)
+                if wear_txt:
+                    gear_parts.append(wear_txt)
                 if weapons:
                     shown_g = weapons[:3]
                     extra_g = f" (+{w_total - 3} armas)" if w_total > 3 else ""
@@ -601,9 +684,15 @@ class TarkoideConsolidator:
             }
 
         for q in active:
-            target_maps = [m for m in q.maps if m and m != "Sin mapa unico"]
+            target_maps = list(
+                dict.fromkeys(
+                    normalize_map_name(m)
+                    for m in q.maps
+                    if m and m not in ("Sin mapa unico", "Sin mapa")
+                )
+            )
             if not target_maps and q.primary_map not in ("Sin mapa", "Sin mapa unico", ""):
-                target_maps = [q.primary_map]
+                target_maps = [normalize_map_name(q.primary_map)]
 
             rich_task = self._get_rich_task(mode, q.quest_id)
             raw_objs = (rich_task.get("objectives") if rich_task else None) or q.objectives
@@ -628,18 +717,26 @@ class TarkoideConsolidator:
                 )
             else:
                 for m in sorted(set(target_maps)):
-                    map_objs = []
+                    strict_m_objs: List[Dict[str, Any]] = []
+                    fallback_unmapped_objs: List[Dict[str, Any]] = []
                     for o in raw_objs:
-                        if not isinstance(o, dict):
+                        if not isinstance(o, dict) or o.get("optional"):
                             continue
+                        otype = str(o.get("type", ""))
                         o_maps = [
-                            str(mp.get("name")) if isinstance(mp, dict) else str(mp)
+                            normalize_map_name(str(mp.get("name") or "") if isinstance(mp, dict) else str(mp or ""))
                             for mp in (o.get("maps") or [])
                             if (mp.get("name") if isinstance(mp, dict) else mp)
                         ]
-                        # Include objective if it applies to this map or has no specific map restriction
-                        if not o_maps or m in o_maps:
-                            map_objs.append(_extract_obj_tactical(o, m, q.name, q.trader))
+                        if m in o_maps:
+                            strict_m_objs.append(o)
+                        elif not o_maps and otype not in NON_MAP_RAID_TYPES and otype != "findItem":
+                            fallback_unmapped_objs.append(o)
+
+                    chosen_raw = strict_m_objs if strict_m_objs else fallback_unmapped_objs
+                    if not chosen_raw:
+                        continue
+                    map_objs = [_extract_obj_tactical(o, m, q.name, q.trader) for o in chosen_raw]
                     by_map[m].append(
                         {
                             "quest_id": q.quest_id,

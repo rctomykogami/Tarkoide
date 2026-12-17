@@ -27,6 +27,110 @@ NAMES_RE = re.compile(
 RECEIPT_RE = re.compile(r"^tarkoide2-recibo-([0-9a-f]{64})\.json$")
 
 TARKOV_DEV_JSON_BASE = "https://json.tarkov.dev"
+CATALOG_SCHEMA_VERSION = 2
+
+# Canonical map aliases: collapse duplicate EFT sub-queues into their main map
+MAP_CANONICAL_ALIASES: Dict[str, str] = {
+    "Night Factory": "Factory",
+    "Ground Zero 21+": "Ground Zero",
+    "Ground Zero Tutorial": "Ground Zero",
+    "The Lab (Dark)": "The Lab",
+}
+
+# Verified EFT 1.0 upstream data patches for known stale/cross-map tarkov.dev objectives:
+# - Vitamins (5b478f68...): chemical container moved to Factory (unlocked), upstream still attached Shoreline W112 key.
+# - Golden Swag (5979ef79...): stash regular Zibbo moved to Dorm room 303, upstream still attached Trailer park cabin key.
+# - Chemical - Part 1 (5979fc26...): folder is in the unlocked blue train car; Dorm 220 key is handed over in Pt 1 and opens door in Pt 2.
+# - Work Smarter (675c1cf4...): secret exfil is on Customs only; upstream attached bogus The Labyrinth map.
+# - Counteraction (61a61c08...): description includes Reserve; upstream omitted Reserve map ID.
+EFT_1_0_OBJECTIVE_PATCHES: Dict[str, Dict[str, Any]] = {
+    "5b478f6886f774464201225a": {
+        "maps": ["55f2d3fd4bdc2d5f408b4567"],  # Factory only
+        "requiredKeys": [],
+    },
+    "5979ef7986f77431307dc514": {
+        "requiredKeys": [["593aa4be86f77457f56379f8"]],  # Dorm room 303 key
+    },
+    "5979fc2686f77426d702a0f2": {
+        "requiredKeys": [],  # Unlocked train car on Customs
+    },
+    "675c1cf4a757ddd00404f0a6": {
+        "maps": ["56f40101d2720b2a4d8b45d6"],  # Customs only
+    },
+    "61a61c085d06a344766f3a29": {
+        "add_maps": ["5704e5fad2720bc05b8b4567"],  # Add missing Reserve
+    },
+}
+
+_GENERIC_HANDOVER_DESCS = {
+    "hand over the items",
+    "hand over the item",
+    "hand over the found in raid items",
+    "hand over the found in raid item",
+    "hand over the fabrics",
+    "hand over the flash drives",
+    "hand over usd",
+    "hand over eur",
+    "hand over rub",
+    "find the items in raid",
+    "find the item in raid",
+    "locate and obtain any item that could help with the investigation",
+}
+
+
+def normalize_map_name(name: str) -> str:
+    cleaned = str(name or "").strip()
+    return MAP_CANONICAL_ALIASES.get(cleaned, cleaned)
+
+
+def enrich_objective_description(
+    otype: str,
+    desc: str,
+    items: List[Dict[str, Any]],
+    count: Any = None,
+) -> str:
+    """Turn generic EFT objective texts ('Hand over the items') into clear item + quantity lines."""
+    text = str(desc or "").strip()
+    qty = 0
+    try:
+        qty = int(count or 0)
+    except (TypeError, ValueError):
+        qty = 0
+
+    unique_names: List[str] = []
+    for it in items or []:
+        nm = str(it.get("name") or "").strip() if isinstance(it, dict) else str(it).strip()
+        if nm and nm not in unique_names:
+            unique_names.append(nm)
+
+    if otype in ("giveItem", "findItem") and unique_names:
+        low = text.lower().rstrip(".")
+        is_generic = low in _GENERIC_HANDOVER_DESCS or (
+            len(unique_names) == 1
+            and len(text) < 32
+            and low.startswith(("hand over ", "find "))
+            and unique_names[0].lower()[:5] not in low
+        )
+        if is_generic:
+            if len(unique_names) == 1:
+                item_lbl = unique_names[0]
+            elif len(unique_names) <= 3:
+                item_lbl = " / ".join(unique_names)
+            else:
+                item_lbl = f"{unique_names[0]} (+{len(unique_names) - 1} opciones)"
+            prefix = "Hand over" if otype == "giveItem" else "Find in raid"
+            if qty > 1:
+                qty_str = f"{qty:,}" if qty >= 1000 else str(qty)
+                return f"{prefix}: {item_lbl} (x{qty_str})"
+            return f"{prefix}: {item_lbl}"
+
+    # Append quantity when count > 1 and the text doesn't already contain that number
+    if qty > 1 and otype in ("giveItem", "findItem", "plantItem"):
+        qty_plain = str(qty)
+        qty_comma = f"{qty:,}"
+        if qty_plain not in text and qty_comma not in text:
+            return f"{text} (x{qty_comma if qty >= 1000 else qty_plain})"
+    return text
 
 # Official EFT 1.0 trader loyalty-tier quest completion counters (`otherRequirements.globalVariable`)
 EFT_GLOBAL_VAR_LL: Dict[str, Tuple[str, int]] = {
@@ -400,7 +504,11 @@ def fetch_tarkov_dev_catalog(
         if age < ttl_seconds:
             try:
                 cached = json.loads(cache_file.read_text(encoding="utf-8"))
-                if isinstance(cached, dict) and isinstance(cached.get("tasks"), dict):
+                if (
+                    isinstance(cached, dict)
+                    and cached.get("schemaVersion") == CATALOG_SCHEMA_VERSION
+                    and isinstance(cached.get("tasks"), dict)
+                ):
                     return cached["tasks"]
             except (OSError, json.JSONDecodeError):
                 pass
@@ -425,10 +533,19 @@ def fetch_tarkov_dev_catalog(
                 traders[tid] = _resolve_text(tr.get("name"), tid, traders_en, str(tr.get("normalizedName", "")))
 
         maps: Dict[str, str] = {}
+        key_lock_maps: Dict[str, set] = {}
         for mp in _extract_collection(maps_doc, "maps"):
             mid = str(mp.get("id", ""))
             if mid:
-                maps[mid] = _resolve_text(mp.get("name"), mid, maps_en, str(mp.get("normalizedName", "")))
+                mname = normalize_map_name(
+                    _resolve_text(mp.get("name"), mid, maps_en, str(mp.get("normalizedName", "")))
+                )
+                maps[mid] = mname
+                for lock in mp.get("locks") or []:
+                    if isinstance(lock, dict):
+                        kid = _ref_id(lock.get("key"))
+                        if kid:
+                            key_lock_maps.setdefault(kid, set()).add(mname)
 
         tasks_by_id: Dict[str, Dict[str, Any]] = {}
         for t in _extract_collection(tasks_doc, "tasks"):
@@ -442,25 +559,42 @@ def fetch_tarkov_dev_catalog(
                 if not isinstance(o, dict):
                     continue
                 oid = str(o.get("id", ""))
+                patch = EFT_1_0_OBJECTIVE_PATCHES.get(oid) or {}
                 desc = _resolve_text(o.get("description"), oid, tasks_en, "")
-                obj_map_ids: List[str] = []
-                for ref in (
-                    list(o.get("maps") or [])
-                    + [z.get("map") for z in (o.get("zones") or []) if isinstance(z, dict)]
-                    + [pl.get("map") for pl in (o.get("possibleLocations") or []) if isinstance(pl, dict)]
-                ):
+
+                if "maps" in patch:
+                    raw_map_refs = list(patch["maps"])
+                else:
+                    raw_map_refs = (
+                        list(o.get("maps") or [])
+                        + [z.get("map") for z in (o.get("zones") or []) if isinstance(z, dict)]
+                        + [pl.get("map") for pl in (o.get("possibleLocations") or []) if isinstance(pl, dict)]
+                        + list(patch.get("add_maps") or [])
+                    )
+
+                obj_maps: List[Dict[str, str]] = []
+                seen_map_names: set = set()
+                for ref in raw_map_refs:
                     mid = _ref_id(ref)
-                    if mid and mid not in obj_map_ids:
-                        obj_map_ids.append(mid)
-                obj_maps = [{"id": mid, "name": maps.get(mid, mid)} for mid in obj_map_ids]
+                    if not mid:
+                        continue
+                    cname = normalize_map_name(maps.get(mid, mid))
+                    if cname and cname not in seen_map_names:
+                        seen_map_names.add(cname)
+                        obj_maps.append({"id": mid, "name": cname})
 
                 norm_items: List[Dict[str, Any]] = []
+                seen_item_ids: set = set()
                 for it_ref in o.get("items") or []:
                     iid = _ref_id(it_ref)
-                    if iid:
+                    if iid and iid not in seen_item_ids:
+                        seen_item_ids.add(iid)
                         iname = _resolve_text(f"{iid} Name", iid, items_en, iid)
                         ishort = items_en.get(f"{iid} ShortName", iname)
                         norm_items.append({"id": iid, "name": iname, "shortName": ishort})
+
+                otype = str(o.get("type", ""))
+                desc = enrich_objective_description(otype, desc, norm_items, o.get("count"))
 
                 marker_item: Optional[Dict[str, str]] = None
                 m_iid = _ref_id(o.get("markerItem"))
@@ -472,28 +606,39 @@ def fetch_tarkov_dev_catalog(
                         "shortName": items_en.get(f"{m_iid} ShortName", m_name),
                     }
 
+                raw_req_keys = patch["requiredKeys"] if "requiredKeys" in patch else (o.get("requiredKeys") or [])
                 req_key_groups: List[List[Dict[str, str]]] = []
-                for grp in o.get("requiredKeys") or []:
+                eff_obj_maps = set(seen_map_names)
+                if not eff_obj_maps and map_id and map_id in maps:
+                    eff_obj_maps = {maps[map_id]}
+                for grp in raw_req_keys:
                     if not isinstance(grp, list):
                         grp = [grp]
                     resolved_grp: List[Dict[str, str]] = []
                     for kref in grp:
                         kid = _ref_id(kref)
-                        if kid:
-                            kname = _resolve_text(f"{kid} Name", kid, items_en, kid)
-                            resolved_grp.append(
-                                {
-                                    "id": kid,
-                                    "name": kname,
-                                    "shortName": items_en.get(f"{kid} ShortName", kname),
-                                }
-                            )
+                        if not kid:
+                            continue
+                        # Cross-map key guard: never attach a key whose door locks exist ONLY on another map
+                        lock_maps = key_lock_maps.get(kid)
+                        if lock_maps and eff_obj_maps and not (lock_maps & eff_obj_maps):
+                            continue
+                        kname = _resolve_text(f"{kid} Name", kid, items_en, kid)
+                        resolved_grp.append(
+                            {
+                                "id": kid,
+                                "name": kname,
+                                "shortName": items_en.get(f"{kid} ShortName", kname),
+                            }
+                        )
                     if resolved_grp:
                         req_key_groups.append(resolved_grp)
 
                 wearing_items: List[str] = []
+                wearing_groups: List[List[str]] = []
                 for wgrp in o.get("wearing") or []:
                     wlist = wgrp if isinstance(wgrp, list) else [wgrp]
+                    g_names: List[str] = []
                     for wref in wlist:
                         wid = _ref_id(wref)
                         wname = (
@@ -501,8 +646,13 @@ def fetch_tarkov_dev_catalog(
                             if isinstance(wref, dict) and wref.get("name")
                             else (_resolve_text(f"{wid} Name", wid, items_en, "") if wid else "")
                         )
-                        if wname and wname not in wearing_items:
-                            wearing_items.append(wname)
+                        if wname:
+                            if wname not in g_names:
+                                g_names.append(wname)
+                            if wname not in wearing_items:
+                                wearing_items.append(wname)
+                    if g_names:
+                        wearing_groups.append(g_names)
 
                 weapon_items: List[str] = []
                 for wref in o.get("usingWeapon") or []:
@@ -517,7 +667,7 @@ def fetch_tarkov_dev_catalog(
                 norm_objs.append(
                     {
                         "id": oid,
-                        "type": str(o.get("type", "")),
+                        "type": otype,
                         "description": desc,
                         "optional": bool(o.get("optional", False)),
                         "count": o.get("count"),
@@ -527,6 +677,7 @@ def fetch_tarkov_dev_catalog(
                         "markerItem": marker_item,
                         "requiredKeys": req_key_groups,
                         "wearing": wearing_items[:12],
+                        "wearingGroups": wearing_groups[:12],
                         "usingWeapon": weapon_items[:12],
                         "usingWeaponCount": len(weapon_items),
                         "timeFromHour": o.get("timeFromHour"),
@@ -679,6 +830,7 @@ def fetch_tarkov_dev_catalog(
                 cache_file.write_text(
                     json.dumps(
                         {
+                            "schemaVersion": CATALOG_SCHEMA_VERSION,
                             "source": TARKOV_DEV_JSON_BASE,
                             "gameMode": norm_mode,
                             "fetchedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),

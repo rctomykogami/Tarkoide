@@ -64,11 +64,15 @@ from tarkoide_ai.ocr_scanner import (
     match_ocr_lines_to_catalog,
 )
 from tarkoide_ai.store import (
+    CATALOG_SCHEMA_VERSION,
+    EFT_1_0_OBJECTIVE_PATCHES,
     EFT_GLOBAL_VAR_LL,
     IntegrityError,
+    enrich_objective_description,
     load_cloud_cache_snapshot,
     load_latest_snapshot,
     load_name_catalogs,
+    normalize_map_name,
     propagate_same_trader_ll,
 )
 from tarkoide_ai.tarkov_tracker import (
@@ -1954,11 +1958,11 @@ class TestTarkoideAI(unittest.TestCase):
             )
             # Minimal cached catalog so no network calls are needed and q_a is recognized
             (cache_dir / "tarkovdev_tasks_regular.json").write_text(
-                json.dumps({"tasks": {q_a: {"id": q_a, "name": "Debut", "trader": {"name": "Prapor"}}, q_b: {"id": q_b, "name": "Shortage", "trader": {"name": "Therapist"}}}}),
+                json.dumps({"schemaVersion": CATALOG_SCHEMA_VERSION, "tasks": {q_a: {"id": q_a, "name": "Debut", "trader": {"name": "Prapor"}}, q_b: {"id": q_b, "name": "Shortage", "trader": {"name": "Therapist"}}}}),
                 encoding="utf-8",
             )
             (cache_dir / "tarkovdev_tasks_pvp-season.json").write_text(
-                json.dumps({"tasks": {}}),
+                json.dumps({"schemaVersion": CATALOG_SCHEMA_VERSION, "tasks": {}}),
                 encoding="utf-8",
             )
 
@@ -2036,6 +2040,137 @@ class TestTarkoideAI(unittest.TestCase):
                     os.environ.pop("TARKOIDE_APP_DATA", None)
                 else:
                     os.environ["TARKOIDE_APP_DATA"] = prev_env
+
+    def test_quest_catalog_audit_fixes_maps_keys_descriptions_and_multi_plant(self) -> None:
+        # 1. Canonical map normalization collapses duplicate sub-queues
+        self.assertEqual(normalize_map_name("Night Factory"), "Factory")
+        self.assertEqual(normalize_map_name("Ground Zero 21+"), "Ground Zero")
+        self.assertEqual(normalize_map_name("Ground Zero Tutorial"), "Ground Zero")
+        self.assertEqual(normalize_map_name("The Lab (Dark)"), "The Lab")
+        self.assertEqual(normalize_map_name("Customs"), "Customs")
+
+        # 2. Verified EFT 1.0 upstream patches are present
+        self.assertEqual(EFT_1_0_OBJECTIVE_PATCHES["5b478f6886f774464201225a"]["requiredKeys"], [])
+        self.assertEqual(
+            EFT_1_0_OBJECTIVE_PATCHES["5979ef7986f77431307dc514"]["requiredKeys"],
+            [["593aa4be86f77457f56379f8"]],
+        )
+        self.assertEqual(EFT_1_0_OBJECTIVE_PATCHES["5979fc2686f77426d702a0f2"]["requiredKeys"], [])
+
+        # 3. Vague handover descriptions enriched with item name + quantity
+        self.assertEqual(
+            enrich_objective_description("giveItem", "Hand over the items", [{"name": "Respirator"}], 4),
+            "Hand over: Respirator (x4)",
+        )
+        self.assertEqual(
+            enrich_objective_description("giveItem", "Hand over USD", [{"name": "Dollars"}], 5000),
+            "Hand over: Dollars (x5,000)",
+        )
+        self.assertEqual(
+            enrich_objective_description("findItem", "Find the item in raid: Respirator", [{"name": "Respirator"}], 4),
+            "Find the item in raid: Respirator (x4)",
+        )
+
+        # 4. Pre-Raid Checklist: filters out handovers & optional foreign maps, includes multi-option plantItem & Setup gear
+        q_vit = "a" * 24  # active in self.snapshot (PvpSeason)
+        q_brk = "b" * 24  # active in self.snapshot (PvpSeason)
+        rich = {
+            q_vit: {
+                "id": q_vit,
+                "name": "Vitamins",
+                "trader": {"name": "Skier"},
+                "map": None,
+                "objectives": [
+                    {
+                        "id": "o1",
+                        "type": "findQuestItem",
+                        "description": "Locate and obtain the chemical container on Factory",
+                        "optional": False,
+                        "count": 1,
+                        "maps": [{"name": "Factory"}, {"name": "Night Factory"}],
+                        "requiredKeys": [],
+                        "items": [],
+                    },
+                    {
+                        "id": "o_opt_foreign",
+                        "type": "visit",
+                        "description": "Optional side visit on Reserve",
+                        "optional": True,
+                        "maps": [{"name": "Reserve"}],
+                        "requiredKeys": [],
+                        "items": [],
+                    },
+                    {
+                        "id": "o2",
+                        "type": "giveItem",
+                        "description": "Hand over the items",
+                        "optional": False,
+                        "count": 4,
+                        "foundInRaid": True,
+                        "maps": [],
+                        "items": [{"id": "r1", "name": "Respirator"}],
+                    },
+                ],
+            },
+            q_brk: {
+                "id": q_brk,
+                "name": "Break & Setup",
+                "trader": {"name": "Skier"},
+                "map": {"name": "Customs"},
+                "objectives": [
+                    {
+                        "id": "p1",
+                        "type": "plantItem",
+                        "description": "Stash any Gunpowder in the designated spot",
+                        "optional": False,
+                        "count": 3,
+                        "maps": [{"name": "Customs"}],
+                        "items": [
+                            {"id": "g1", "name": 'Gunpowder "Kite"'},
+                            {"id": "g2", "name": 'Gunpowder "Hawk"'},
+                            {"id": "g3", "name": 'Gunpowder "Eagle"'},
+                        ],
+                    },
+                    {
+                        "id": "s1",
+                        "type": "shoot",
+                        "description": "Eliminate PMCs wearing Ushanka + Scav vest",
+                        "optional": False,
+                        "count": 8,
+                        "maps": [{"name": "Customs"}],
+                        "wearing": ["Ushanka ear flap hat", "Scav Vest"],
+                        "wearingGroups": [
+                            ["Ushanka ear flap hat", "Scav Vest"],
+                            ["Ushanka ear flap hat", "Tac-Kek JayPC"],
+                            ["Domontovich ushanka hat", "Scav Vest"],
+                            ["Domontovich ushanka hat", "Tac-Kek JayPC"],
+                        ],
+                    },
+                ],
+            },
+        }
+        c = TarkoideConsolidator(self.snapshot, rich_catalog=rich)
+        rp = c.plan_raid("PvpSeason")
+        by_map = {m["map"]: m for m in rp["maps_ranked"]}
+
+        # Night Factory collapsed into Factory; optional Reserve objective did NOT create a Reserve tab!
+        self.assertIn("Factory", by_map)
+        self.assertNotIn("Night Factory", by_map)
+        self.assertNotIn("Reserve", by_map)
+        # Vitamins on Factory contains ONLY the Factory raid objective (no giveItem handover clutter!)
+        vit_objs = by_map["Factory"]["quests"][0]["objectives"]
+        self.assertEqual(len(vit_objs), 1)
+        self.assertIn("Factory", vit_objs[0]["description"])
+        self.assertEqual(by_map["Factory"]["pre_raid_checklist"]["keys_needed"], [])
+
+        # Customs includes multi-option Gunpowder x3 in items_to_bring & clean Cartesian wearing text!
+        c_cl = by_map["Customs"]["pre_raid_checklist"]
+        self.assertEqual(c_cl["items_to_bring"][0]["item_name"], "Gunpowder (cualquier tipo)")
+        self.assertEqual(c_cl["items_to_bring"][0]["count"], 3)
+        self.assertEqual(
+            c_cl["gear_requirements"][0]["requirement"],
+            "Vestir: Ushanka ear flap hat (+1) + Scav Vest (+1)",
+        )
 
 
 if __name__ == "__main__":
