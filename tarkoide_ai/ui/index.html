@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TARKOIDE v1.0.0-beta.2.0 — Asistente de Escape from Tarkov</title>
+  <title>TARKOIDE __TARKOIDE_VERSION__ — Asistente de Escape from Tarkov</title>
   <link rel="icon" type="image/svg+xml" href="/logo.svg" />
   <link rel="icon" href="/favicon.ico" />
   <style>
@@ -320,7 +320,7 @@
     <div class="brand">
       <img src="/logo.svg" alt="TARKOIDE" width="26" height="26" style="border-radius:6px; display:block;" />
       <h1>TARKOIDE</h1>
-      <span class="tag" id="appVersionBadge" style="font-size:10px; opacity:0.85;">v1.0.0-beta.2.1</span>
+      <span class="tag" id="appVersionBadge" style="font-size:10px; opacity:0.85;">__TARKOIDE_VERSION__</span>
       <button type="button" class="account-slot" id="accountSlotBtn" title="Ver o editar nombre, prestigio y nivel de tu cuenta">
         <b id="accSlotName">Cuenta PMC</b>
         <span class="account-prestige" id="accSlotPrestige">P0</span>
@@ -1786,8 +1786,10 @@
           safeApi('/health')
         ]);
         if (health && health.version) {
+          const vLabel = 'v' + health.version;
           const vb = document.getElementById('appVersionBadge');
-          if (vb) vb.textContent = 'v' + health.version;
+          if (vb) vb.textContent = vLabel;
+          document.title = `TARKOIDE ${vLabel} — Asistente de Escape from Tarkov`;
         }
         state.summary = summary;
         state.sync = sync;

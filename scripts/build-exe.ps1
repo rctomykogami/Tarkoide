@@ -29,7 +29,7 @@ Push-Location $root
 try {
     # 0. Read canonical version from tarkoide_ai/__init__.py
     $appVersion = (& $venvPy -c "import tarkoide_ai; print(tarkoide_ai.__version__)").Trim()
-    if (-not $appVersion) { $appVersion = "1.0.0-beta.2.0" }
+    if (-not $appVersion) { $appVersion = "1.0.0-beta.2.1" }
 
     # 1. Use official tactical .ico from tarkoide_ai\assets\tarkoide.ico (fallback to Pillow)
     $officialIco = Join-Path $root 'tarkoide_ai\assets\tarkoide.ico'

@@ -744,10 +744,13 @@ def create_http_server(
                         else Path(__file__).resolve().parent / "ui" / "index.html"
                     )
                     if ui_file.is_file():
+                        html = ui_file.read_text(encoding="utf-8").replace(
+                            "__TARKOIDE_VERSION__", f"v{__version__}"
+                        )
                         self._send_bytes(
                             HTTPStatus.OK,
                             "text/html; charset=utf-8",
-                            ui_file.read_bytes(),
+                            html.encode("utf-8"),
                         )
                         return
 

@@ -90,12 +90,40 @@ jobs:
             dist/Tarkoide-v*-win64-portable.zip
             dist/SHA256SUMS.txt
 
+      - name: Extract Release Notes from CHANGELOG.md
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $lines = Get-Content -LiteralPath "CHANGELOG.md" -Encoding utf8
+          $capturing = $false
+          $out = New-Object System.Collections.Generic.List[string]
+          foreach ($line in $lines) {
+            if ($line -match ("^## \[" + [regex]::Escape($tag) + "\]")) {
+              $capturing = $true
+              continue
+            }
+            if ($capturing -and $line -match "^## \[") {
+              break
+            }
+            if ($capturing) {
+              $out.Add($line)
+            }
+          }
+          if ($out.Count -gt 0) {
+            $body = ($out -join "`n").Trim() + "`n`n---`n"
+          } else {
+            $body = "Novedades de **$tag**. Consultá [CHANGELOG.md](https://github.com/rctomykogami/Tarkoide/blob/main/CHANGELOG.md) para el historial completo.`n`n---`n"
+          }
+          [IO.File]::WriteAllText((Join-Path (Get-Location) "dist\release-notes.md"), $body, [Text.UTF8Encoding]::new($false))
+
       - name: Publish GitHub Release (on tag push)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           draft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
+          body_path: dist/release-notes.md
           generate_release_notes: true
           files: |
             dist/Tarkoide-v*-win64-portable.zip
