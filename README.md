@@ -2,7 +2,7 @@
 
 **Asistente autónomo, portable y agnóstico de IA para Escape from Tarkov.**
 
-> **Versión actual:** `v1.0.0-beta.2.1` *(pruebas multi-PC; lanzamiento público estable: `v1.0.0`)*
+> **Versión actual:** `v1.0.0-beta.2.2` *(pruebas multi-PC; lanzamiento público estable: `v1.0.0`)*
 
 TARKOIDE lee los logs públicos de *Escape from Tarkov* en modo **estrictamente solo lectura**, consolida tu progreso real (`Regular` y `PvpSeason`), sincroniza tu historial en **tu propia planilla de Google Sheets** y expone tu estado real a **cualquier inteligencia artificial** (ChatGPT, Claude, Gemini, DeepSeek, Antigravity, Cursor o LLMs locales).
 
@@ -28,7 +28,7 @@ TARKOIDE lee los logs públicos de *Escape from Tarkov* en modo **estrictamente 
 ## Instalación rápida (Windows 10/11)
 
 ### Opción 1 — Paquete Portable (sin instalar Python)
-1. Descargá `Tarkoide-v1.0.0-beta.2.1-win64-portable.zip` desde **GitHub Releases**.
+1. Descargá `Tarkoide-v1.0.0-beta.2.2-win64-portable.zip` desde **GitHub Releases**.
 2. Descomprimí la carpeta donde prefieras (ej. `C:\Tarkoide`) y ejecutá **`Tarkoide.exe`**.
 3. Abrí **Conectar IA & Google** y completá los 3 pasos (iniciar sesión con Google → vincular/crear planilla → sincronizar).
 4. *(Opcional — Modo Portable/USB)*: creá un archivo vacío llamado `portable.flag` junto a `Tarkoide.exe` para que toda la configuración y caché se guarde dentro de `TarkoideData\` en la misma carpeta.

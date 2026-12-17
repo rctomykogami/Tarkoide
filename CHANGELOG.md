@@ -2,6 +2,30 @@
 
 Todas las novedades relevantes de **TARKOIDE** siguen [Semantic Versioning](https://semver.org/).
 
+## [v1.0.0-beta.2.2] — 2026-12-17
+
+Auditoría completa de las 971 misiones de EFT 1.0 (`regular` + `pvp-season`), limpieza del Checklist Pre-Raid y sincronización automática de versión.
+
+### Corregido
+- **Llaves desactualizadas de EFT 1.0 corregidas y validadas contra cerrojos reales (`maps.locks`):**
+  - **Vitamins (Skier):** corregido a solo **Factory** y sin llave (se eliminó la llave cruzada de Shoreline *West Wing 112*).
+  - **Golden Swag (Skier):** corregida la llave de plantado a **`Dorm room 303 key`** (reemplazando la vieja *Trailer park portable cabin key*).
+  - **Chemical - Part 1 (Skier):** eliminada la llave `Dorm room 220 key` del vagón abierto (la 220 solo abre puerta en *Chemical - Part 2*).
+  - **Protección automática anti-llaves cruzadas:** al refrescar el catálogo, cualquier llave cuyos cerrojos pertenezcan exclusivamente a otro mapa se descarta automáticamente.
+- **Mapas incorrectos y duplicados eliminados:**
+  - **Work Smarter** corregido a solo **Customs** (sin *The Labyrinth*) y **Counteraction** corregido agregando **Reserve**.
+  - Colapsados los sub-mapas duplicados (`Night Factory` → **Factory**, `Ground Zero 21+` / `Tutorial` → **Ground Zero**, `The Lab (Dark)` → **The Lab**).
+- **Barra de título de la ventana:** ahora sincroniza automáticamente la versión real desde `tarkoide_ai/__init__.py` (nunca vuelve a quedar desfasada respecto al badge).
+
+### Mejorado
+- **Checklist Pre-Raid más limpio y completo:**
+  - Elimina objetivos de entrega al comerciante (`giveItem` / `giveQuestItem`) y objetivos opcionales de otros mapas dentro de la vista de un mapa puntual.
+  - Enriquecidas **120 descripciones genéricas** (*"Hand over the items"* → *"Hand over: Respirator (x4)"*, *"Hand over: Dollars (x5,000)"*, etc.).
+  - Recuperados **10 ítems a plantar multi-opción** en la tarjeta *Marcadores e ítems a plantar* (*Break the Deal*, *Health Care Privacy - Part 5*, *Invasive Therapy*, *Confidential Info*, *Hindsight 20/20*).
+  - Combos de equipamiento como *Setup* ahora se muestran agrupados claramente (`Ushanka ear flap hat (+2) + Scav Vest (+2)`).
+  - Auto-refresco inmediato del caché de catálogo (`schemaVersion = 2`) al abrir esta versión.
+- **GitHub Releases con resumen automático:** cada nuevo Release publica automáticamente este resumen en español arriba del *Full Changelog*.
+
 ## [v1.0.0-beta.2.1] — 2026-12-15
 
 Modo Local Autónomo (cero dependencia de Google) + Checklist Pre-Raid + Ítems FIR unificados.
