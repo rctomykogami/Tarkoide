@@ -87,6 +87,7 @@ from tarkoide_ai.tarkov_tracker import (
     push_tasks_to_tracker,
     save_tracker_token,
 )
+from tarkoide_ai.updates import check_latest_github_release, is_newer_version
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -2266,6 +2267,120 @@ class TestTarkoideAI(unittest.TestCase):
         self.assertIn("RSP-30 reactive signal cartridge (Green)", cust_bring)
         self.assertIn("RSP-30 reactive signal cartridge (Yellow)", cust_bring)
         self.assertEqual(cust_bring["RSP-30 reactive signal cartridge (Yellow)"]["kind"], "Bengala")
+
+    def test_update_checker_expanded_mcp_clients_and_manual_quest_status(self) -> None:
+        import os
+
+        # 1. SemVer comparison & GitHub Releases update checker (fully offline via mock fetch)
+        self.assertTrue(is_newer_version("1.0.0-beta.2.3", "1.0.0-beta.2.2"))
+        self.assertTrue(is_newer_version("1.0.0", "1.0.0-beta.2.9"))
+        self.assertFalse(is_newer_version("1.0.0-beta.2.2", "1.0.0-beta.2.2"))
+        self.assertFalse(is_newer_version("1.0.0-beta.2.1", "1.0.0-beta.2.2"))
+
+        fake_rels = [
+            {"tag_name": "v1.0.0-beta.2.9", "draft": True, "prerelease": True},
+            {
+                "tag_name": "v1.0.0-beta.2.3",
+                "draft": False,
+                "prerelease": True,
+                "html_url": "https://github.com/rctomykogami/Tarkoide/releases/tag/v1.0.0-beta.2.3",
+                "assets": [{"name": "Tarkoide-v1.0.0-beta.2.3-win64-portable.zip", "browser_download_url": "https://example.invalid/zip"}],
+            },
+            {"tag_name": "v1.0.0-beta.2.2", "draft": False, "prerelease": True, "assets": []},
+        ]
+        upd = check_latest_github_release(current_version="1.0.0-beta.2.2", fetch_fn=lambda: fake_rels)
+        self.assertTrue(upd["checked"])
+        self.assertTrue(upd["update_available"])
+        self.assertEqual(upd["latest_version"], "1.0.0-beta.2.3")
+        self.assertEqual(upd["download_url"], "https://example.invalid/zip")
+
+        # Offline / network failure degrades silently without raising
+        def _boom():
+            raise OSError("offline")
+
+        upd_off = check_latest_github_release(current_version="1.0.0-beta.2.2", fetch_fn=_boom)
+        self.assertFalse(upd_off["checked"])
+        self.assertFalse(upd_off["update_available"])
+
+        # 2. Expanded MCP connectors (VS Code uses 'servers' + type=stdio, Windsurf & LM Studio use 'mcpServers')
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td) / "home"
+            appdata = Path(td) / "appdata"
+            (appdata / "Code" / "User").mkdir(parents=True, exist_ok=True)
+            (home / ".codeium" / "windsurf").mkdir(parents=True, exist_ok=True)
+            (home / ".lmstudio").mkdir(parents=True, exist_ok=True)
+
+            # Existing VS Code sibling server MUST be preserved
+            vsc_cfg = appdata / "Code" / "User" / "mcp.json"
+            vsc_cfg.write_text(json.dumps({"servers": {"other": {"type": "stdio", "command": "npx"}}}), encoding="utf-8")
+            connect_ai_client("vscode", home_dir=home, appdata_dir=appdata)
+            connect_ai_client("windsurf", home_dir=home, appdata_dir=appdata)
+            connect_ai_client("lmstudio", home_dir=home, appdata_dir=appdata)
+
+            vsc_saved = json.loads(vsc_cfg.read_text(encoding="utf-8"))
+            self.assertIn("other", vsc_saved["servers"])
+            self.assertIn("tarkoide", vsc_saved["servers"])
+            self.assertEqual(vsc_saved["servers"]["tarkoide"]["type"], "stdio")
+
+            detected = {c["id"]: c for c in detect_ai_clients(home_dir=home, appdata_dir=appdata)}
+            self.assertTrue(detected["vscode"]["connected"])
+            self.assertTrue(detected["windsurf"]["connected"])
+            self.assertTrue(detected["lmstudio"]["connected"])
+
+            disconnect_ai_client("vscode", home_dir=home, appdata_dir=appdata)
+            vsc_after = json.loads(vsc_cfg.read_text(encoding="utf-8"))
+            self.assertIn("other", vsc_after["servers"])
+            self.assertNotIn("tarkoide", vsc_after["servers"])
+
+            # 3. POST /api/quests/set-status applies manual status cleanly & idempotently
+            app_dir = Path(td) / "manual_app"
+            app_dir.mkdir(parents=True, exist_ok=True)
+            c_dir = Path(td) / "manual_cache"
+            c_dir.mkdir(parents=True, exist_ok=True)
+            q_man = "c" * 24
+            (c_dir / "tarkovdev_tasks_regular.json").write_text(
+                json.dumps({"schemaVersion": CATALOG_SCHEMA_VERSION, "tasks": {q_man: {"id": q_man, "name": "Thrifty", "trader": {"name": "Jaeger"}}}}),
+                encoding="utf-8",
+            )
+            (c_dir / "tarkovdev_tasks_pvp-season.json").write_text(
+                json.dumps({"schemaVersion": CATALOG_SCHEMA_VERSION, "tasks": {}}),
+                encoding="utf-8",
+            )
+            prev_env = os.environ.get("TARKOIDE_APP_DATA")
+            os.environ["TARKOIDE_APP_DATA"] = str(app_dir)
+            server = create_http_server(host="127.0.0.1", port=0, cache_dir=c_dir)
+            port = server.server_address[1]
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                base = f"http://127.0.0.1:{port}"
+                req1 = urllib.request.Request(
+                    base + "/api/quests/set-status",
+                    data=json.dumps({"mode": "Regular", "quest_id": q_man, "target_status": "Completada"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req1, timeout=5) as r:
+                    res1 = json.loads(r.read().decode("utf-8"))
+                self.assertEqual(res1["applied_count"], 1)
+                self.assertEqual(res1["backend"], "local")
+
+                # Second identical call is idempotent (0 duplicates)
+                req2 = urllib.request.Request(
+                    base + "/api/quests/set-status",
+                    data=json.dumps({"mode": "Regular", "quest_id": q_man, "target_status": "Completada"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req2, timeout=5) as r:
+                    res2 = json.loads(r.read().decode("utf-8"))
+                self.assertEqual(res2["applied_count"], 0)
+            finally:
+                server.shutdown()
+                server.server_close()
+                if prev_env is None:
+                    os.environ.pop("TARKOIDE_APP_DATA", None)
+                else:
+                    os.environ["TARKOIDE_APP_DATA"] = prev_env
 
 
 if __name__ == "__main__":

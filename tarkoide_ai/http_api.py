@@ -91,6 +91,7 @@ from .tarkov_tracker import (
     push_tasks_to_tracker,
     save_tracker_token,
 )
+from .updates import check_latest_github_release
 from .win_dialogs import pick_file_dialog, pick_folder_dialog
 
 
@@ -754,6 +755,10 @@ def create_http_server(
                         )
                         return
 
+                if path == "/api/updates/check":
+                    self._send_json(HTTPStatus.OK, check_latest_github_release())
+                    return
+
                 if path == "/api/startup":
                     from .desktop_app import is_windows_startup_enabled
 
@@ -1126,6 +1131,10 @@ def create_http_server(
                         cfg.auto_publish_sync = bool(req_obj["auto_publish_sync"])
                     save_config(cfg)
                     self._send_json(HTTPStatus.OK, asdict(cfg))
+                    return
+
+                if path == "/api/updates/check":
+                    self._send_json(HTTPStatus.OK, check_latest_github_release())
                     return
 
                 if path == "/api/startup":
@@ -1750,20 +1759,31 @@ def create_http_server(
                     self._send_json(HTTPStatus.OK, report)
                     return
 
-                if path == "/api/actions/ocr-apply":
+                if path in ("/api/actions/ocr-apply", "/api/quests/set-status"):
                     cfg = load_config()
                     mode_req = str(req_obj.get("mode", "Regular")).strip()
                     if mode_req == "pvp-season":
                         mode_req = "PvpSeason"
                     elif mode_req == "regular":
                         mode_req = "Regular"
-                    updates = req_obj.get("updates") or []
-                    if not isinstance(updates, list) or not updates:
-                        self._send_json(
-                            HTTPStatus.BAD_REQUEST,
-                            {"error": "No se selecciono ninguna diferencia para aplicar."},
-                        )
-                        return
+                    if path == "/api/quests/set-status":
+                        qid_s = str(req_obj.get("quest_id") or "").strip().lower()
+                        t_st = str(req_obj.get("target_status") or "").strip()
+                        if not qid_s or t_st not in ("Completada", "Activa", "Aceptada"):
+                            self._send_json(
+                                HTTPStatus.BAD_REQUEST,
+                                {"error": "Parametros invalidos: se requiere 'quest_id' y 'target_status' (Completada o Activa)."},
+                            )
+                            return
+                        updates = [{"quest_id": qid_s, "target_status": t_st}]
+                    else:
+                        updates = req_obj.get("updates") or []
+                        if not isinstance(updates, list) or not updates:
+                            self._send_json(
+                                HTTPStatus.BAD_REQUEST,
+                                {"error": "No se selecciono ninguna diferencia para aplicar."},
+                            )
+                            return
                     dry_run = bool(req_obj.get("dry_run", False))
                     tok = load_saved_tokens()
                     if cfg.sync_backend == "google_oauth" and tok is not None and cfg.spreadsheet_id:
@@ -1780,6 +1800,10 @@ def create_http_server(
                             rich_catalog=rich,
                             dry_run=dry_run,
                         )
+                        if not dry_run and summary_res.get("applied_count", 0) > 0:
+                            tt_pushed = _maybe_auto_push_tarkovtracker(cfg)
+                            if tt_pushed is not None:
+                                summary_res["tarkovtracker_pushed"] = tt_pushed
                         self._send_json(HTTPStatus.OK, summary_res)
                         return
 
@@ -1807,7 +1831,7 @@ def create_http_server(
                             self._send_json(HTTPStatus.OK, summary_res)
                             return
 
-                    # Autonomous Local Mode (default): apply OCR or TarkovTracker updates directly to local_db.json!
+                    # Autonomous Local Mode (default): apply OCR, manual or TarkovTracker updates directly to local_db.json!
                     summary_res = apply_ocr_reconciliation_to_local_db(
                         mode=mode_req,
                         updates=updates,

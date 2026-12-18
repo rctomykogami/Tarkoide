@@ -4,10 +4,13 @@ Supported clients:
 - Antigravity (`~/.gemini/config/mcp_config.json`)
 - Claude Desktop (`%APPDATA%/Claude/claude_desktop_config.json`)
 - Cursor (`~/.cursor/mcp.json`)
+- VS Code (`%APPDATA%/Code/User/mcp.json`)
+- Windsurf (`~/.codeium/windsurf/mcp_config.json`)
+- LM Studio (`~/.lmstudio/mcp.json`)
 
 Safety guarantees:
 - Always creates a timestamped backup before modifying an existing config file.
-- Preserves all existing `mcpServers` entries untouched; manages only `"tarkoide"`.
+- Preserves all existing MCP server entries untouched; manages only `"tarkoide"`.
 - Uses atomic `.tmp -> replace` writes.
 """
 
@@ -33,18 +36,48 @@ def _default_client_paths(
             "name": "Google Antigravity",
             "config_path": home / ".gemini" / "config" / "mcp_config.json",
             "detect_dir": home / ".gemini",
+            "servers_key": "mcpServers",
+            "include_stdio_type": False,
         },
         "claude_desktop": {
             "id": "claude_desktop",
             "name": "Claude Desktop",
             "config_path": appdata / "Claude" / "claude_desktop_config.json",
             "detect_dir": appdata / "Claude",
+            "servers_key": "mcpServers",
+            "include_stdio_type": False,
         },
         "cursor": {
             "id": "cursor",
             "name": "Cursor",
             "config_path": home / ".cursor" / "mcp.json",
             "detect_dir": home / ".cursor",
+            "servers_key": "mcpServers",
+            "include_stdio_type": False,
+        },
+        "vscode": {
+            "id": "vscode",
+            "name": "VS Code (Copilot)",
+            "config_path": appdata / "Code" / "User" / "mcp.json",
+            "detect_dir": appdata / "Code",
+            "servers_key": "servers",
+            "include_stdio_type": True,
+        },
+        "windsurf": {
+            "id": "windsurf",
+            "name": "Windsurf",
+            "config_path": home / ".codeium" / "windsurf" / "mcp_config.json",
+            "detect_dir": home / ".codeium" / "windsurf",
+            "servers_key": "mcpServers",
+            "include_stdio_type": False,
+        },
+        "lmstudio": {
+            "id": "lmstudio",
+            "name": "LM Studio",
+            "config_path": home / ".lmstudio" / "mcp.json",
+            "detect_dir": home / ".lmstudio",
+            "servers_key": "mcpServers",
+            "include_stdio_type": False,
         },
     }
 
@@ -100,7 +133,8 @@ def detect_ai_clients(
         if cfg_path.is_file():
             try:
                 data = _read_json_safe(cfg_path)
-                servers = data.get("mcpServers") or {}
+                skey = str(meta.get("servers_key") or "mcpServers")
+                servers = data.get(skey) or {}
                 connected = isinstance(servers, dict) and "tarkoide" in servers
             except Exception as exc:  # noqa: BLE001
                 parse_error = str(exc)
@@ -137,15 +171,19 @@ def connect_ai_client(
         shutil.copy2(cfg_path, bak)
         backup_path = str(bak)
 
+    skey = str(clients[client_id].get("servers_key") or "mcpServers")
     data = _read_json_safe(cfg_path) if cfg_path.is_file() else {}
-    servers = data.get("mcpServers")
+    servers = data.get(skey)
     if servers is None:
         servers = {}
-        data["mcpServers"] = servers
+        data[skey] = servers
     if not isinstance(servers, dict):
-        raise ValueError(f"Campo 'mcpServers' invalido en {cfg_path}")
+        raise ValueError(f"Campo '{skey}' invalido en {cfg_path}")
 
-    servers["tarkoide"] = build_tarkoide_mcp_entry(repo_root=repo_root)
+    entry = build_tarkoide_mcp_entry(repo_root=repo_root)
+    if clients[client_id].get("include_stdio_type"):
+        entry = {"type": "stdio", **entry}
+    servers["tarkoide"] = entry
 
     tmp = cfg_path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -178,8 +216,9 @@ def disconnect_ai_client(
     bak = cfg_path.with_name(f"{cfg_path.name}.bak-{stamp}")
     shutil.copy2(cfg_path, bak)
 
+    skey = str(clients[client_id].get("servers_key") or "mcpServers")
     data = _read_json_safe(cfg_path)
-    servers = data.get("mcpServers")
+    servers = data.get(skey)
     if isinstance(servers, dict) and "tarkoide" in servers:
         del servers["tarkoide"]
         tmp = cfg_path.with_suffix(".tmp")

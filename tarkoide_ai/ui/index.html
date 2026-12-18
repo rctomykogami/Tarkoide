@@ -321,6 +321,7 @@
       <img src="/logo.svg" alt="TARKOIDE" width="26" height="26" style="border-radius:6px; display:block;" />
       <h1>TARKOIDE</h1>
       <span class="tag" id="appVersionBadge" style="font-size:10px; opacity:0.85;">__TARKOIDE_VERSION__</span>
+      <a class="tag kappa" id="updateBadgeLink" href="#" target="_blank" style="display:none; font-size:11px; text-decoration:none; border-color:var(--sand);" title="Hay una versión más nueva de TARKOIDE disponible en GitHub">↑ Nueva versión</a>
       <button type="button" class="account-slot" id="accountSlotBtn" title="Ver o editar nombre, prestigio y nivel de tu cuenta">
         <b id="accSlotName">Cuenta PMC</b>
         <span class="account-prestige" id="accSlotPrestige">P0</span>
@@ -501,13 +502,32 @@
 
           <h3>¿Usás ChatGPT, Claude, Gemini o DeepSeek (web o celular)?</h3>
           <p style="color:var(--muted); margin-top:0; font-size:12px;">
-            Funciona <b>100 % en Modo Local</b> sin cuentas: copiá tu progreso en un clic y pegalo con <code>Ctrl+V</code> en cualquier chat (o abrí el resumen <code>.md</code> / <code>.csv</code>). Si además conectás Google (opcional), TARKOIDE actualiza automáticamente <code>TARKOIDE_Estado_IA.md</code> en tu Drive.
+            Funciona <b>100 % en Modo Local</b> sin cuentas ni API keys: tocá la IA que uses para copiar automáticamente tu progreso actualizado + prompt táctico y abrir el chat (solo apretás <code>Ctrl+V</code> y Enter).
           </p>
+          <div class="row" style="margin-bottom:8px;">
+            <button class="primary btnLaunchWebAi" data-ai="Gemini" data-url="https://gemini.google.com/app">Abrir en Gemini</button>
+            <button class="btnLaunchWebAi" data-ai="ChatGPT" data-url="https://chatgpt.com/">Abrir en ChatGPT</button>
+            <button class="btnLaunchWebAi" data-ai="Claude" data-url="https://claude.ai/new">Abrir en Claude</button>
+            <button class="btnLaunchWebAi" data-ai="DeepSeek" data-url="https://chat.deepseek.com/">Abrir en DeepSeek</button>
+          </div>
           <div class="row">
-            <button class="primary" id="btnCopyForAnyAI2">Copiar progreso para pegar en cualquier IA</button>
+            <button id="btnCopyForAnyAI2">Solo copiar progreso al portapapeles</button>
             <a class="tag ok" href="/api/brief.md" target="_blank">Abrir resumen (.md)</a>
             <a class="tag" href="/api/vista-ia.csv" target="_blank">Descargar tabla (.csv)</a>
           </div>
+
+          <details style="margin-top:10px; border-top:1px solid var(--border); padding-top:10px;">
+            <summary style="cursor:pointer; color:var(--sand); font-size:12px; font-weight:600;">Tip automático para Gemini web/app: armar un "Gem" conectado a tu Drive (30 seg)</summary>
+            <div style="font-size:12px; color:var(--muted); margin:8px 0;">
+              Si usás la Vía 3 (Google), TARKOIDE mantiene al día <code>TARKOIDE_Estado_IA.md</code> en tu Drive automáticamente. Para consultar a Gemini desde el celular o la PC sin copiar y pegar:
+              <ol style="margin:6px 0 8px 18px; padding:0;">
+                <li>En <b>gemini.google.com</b>, abrí <b>Gems → Nuevo Gem</b> (ej. nombre: <i>Tarkoide</i>).</li>
+                <li>Pegá las instrucciones listas de abajo y elegí el modelo que prefieras.</li>
+                <li>Cada vez que le preguntes algo, Gemini lee <code>TARKOIDE_Estado_IA.md</code> de tu Google Drive en vivo.</li>
+              </ol>
+              <button id="btnCopyGemInstructions" style="font-size:12px;">Copiar instrucciones listas para Gem de Gemini</button>
+            </div>
+          </details>
 
           <details style="margin-top:14px; border-top:1px solid var(--border); padding-top:10px;">
             <summary style="cursor:pointer; color:var(--muted); font-size:12px;">Opciones avanzadas para otras IAs (MCP / API local)</summary>
@@ -928,29 +948,74 @@
       const bring = cl.items_to_bring || [];
       const gear = cl.gear_requirements || [];
 
+      let preraidChecks = {};
+      try { preraidChecks = JSON.parse(localStorage.getItem('tarkoide_preraid_checks_v1') || '{}') || {}; } catch (e) { preraidChecks = {}; }
+      const chkPrefix = `${state.mode}::${curMap.map}::`;
+      const mkChkKey = (kind, id) => `${chkPrefix}${kind}::${id}`;
+      const isChecked = (k) => Boolean(preraidChecks[k]);
+
+      const totalCheckable = keys.length + bring.length + gear.length;
+      let checkedCount = 0;
+
       const keysHtml = keys.length
-        ? keys.map(k => `<div style="padding:4px 0; border-bottom:1px solid var(--border); font-size:12px;">
-            <b>${esc(k.key_name)}</b><br/>
-            <span style="color:var(--muted); font-size:11px;">${esc((k.quests || []).join(', '))}</span>
-          </div>`).join('')
+        ? keys.map(k => {
+            const ck = mkChkKey('key', k.key_name);
+            const done = isChecked(ck);
+            if (done) checkedCount++;
+            return `<label style="display:flex; align-items:flex-start; gap:8px; padding:4px 0; border-bottom:1px solid var(--border); font-size:12px; cursor:pointer;">
+              <input type="checkbox" class="preraid-chk" data-chkkey="${esc(ck)}" ${done ? 'checked' : ''} style="margin-top:2px;" />
+              <div class="${done ? 'item-done' : ''}">
+                <b>${esc(k.key_name)}</b><br/>
+                <span style="color:var(--muted); font-size:11px;">${esc((k.quests || []).join(', '))}</span>
+              </div>
+            </label>`;
+          }).join('')
         : '<div style="font-size:12px; color:var(--muted);">No necesitás llaves específicas para tus misiones activas acá.</div>';
 
       const bringHtml = bring.length
-        ? bring.map(b => `<div style="padding:4px 0; border-bottom:1px solid var(--border); font-size:12px; display:flex; justify-content:space-between; gap:8px;">
-            <div>
-              <b>${esc(b.item_name)}</b>
-              <div style="color:var(--muted); font-size:11px;">${esc((b.quests || []).join(', '))}</div>
-            </div>
-            <span class="tag kappa" style="align-self:flex-start; white-space:nowrap;">x${b.count} · ${esc(b.kind)}</span>
-          </div>`).join('')
-        : '<div style="font-size:12px; color:var(--muted);">No necesitás llevar marcadores ni ítems para plantar.</div>';
+        ? bring.map(b => {
+            const ck = mkChkKey('bring', b.item_name);
+            const done = isChecked(ck);
+            if (done) checkedCount++;
+            return `<label style="display:flex; align-items:flex-start; justify-content:space-between; gap:8px; padding:4px 0; border-bottom:1px solid var(--border); font-size:12px; cursor:pointer;">
+              <div style="display:flex; align-items:flex-start; gap:8px;">
+                <input type="checkbox" class="preraid-chk" data-chkkey="${esc(ck)}" ${done ? 'checked' : ''} style="margin-top:2px;" />
+                <div class="${done ? 'item-done' : ''}">
+                  <b>${esc(b.item_name)}</b>
+                  <div style="color:var(--muted); font-size:11px;">${esc((b.quests || []).join(', '))}</div>
+                </div>
+              </div>
+              <span class="tag ${done ? 'ok' : 'kappa'}" style="align-self:flex-start; white-space:nowrap;">${done ? '✓ ' : ''}x${b.count} · ${esc(b.kind)}</span>
+            </label>`;
+          }).join('')
+        : '<div style="font-size:12px; color:var(--muted);">No necesitás llevar marcadores, bengalas ni ítems para plantar.</div>';
 
       const gearHtml = gear.length
-        ? gear.map(g => `<div style="padding:4px 0; border-bottom:1px solid var(--border); font-size:12px;">
-            <b>${esc(g.quest_name)}</b> <span style="color:var(--muted);">(${esc(g.trader)})</span><br/>
-            <span style="color:var(--sand); font-size:11px;">${esc(g.requirement)}</span>
-          </div>`).join('')
+        ? gear.map(g => {
+            const ck = mkChkKey('gear', `${g.quest_name}|${g.requirement}`);
+            const done = isChecked(ck);
+            if (done) checkedCount++;
+            return `<label style="display:flex; align-items:flex-start; gap:8px; padding:4px 0; border-bottom:1px solid var(--border); font-size:12px; cursor:pointer;">
+              <input type="checkbox" class="preraid-chk" data-chkkey="${esc(ck)}" ${done ? 'checked' : ''} style="margin-top:2px;" />
+              <div class="${done ? 'item-done' : ''}">
+                <b>${esc(g.quest_name)}</b> <span style="color:var(--muted);">(${esc(g.trader)})</span><br/>
+                <span style="color:var(--sand); font-size:11px;">${esc(g.requirement)}</span>
+              </div>
+            </label>`;
+          }).join('')
         : '<div style="font-size:12px; color:var(--muted);">Sin requisitos obligatorios de equipamiento u horario.</div>';
+
+      const prepBarHtml = totalCheckable > 0
+        ? `<div class="row" style="justify-content:space-between; margin-bottom:8px; font-size:12px;">
+            <div>
+              <span style="color:var(--muted);">Preparación en <b>${esc(curMap.map)}</b>:</span>
+              <span class="tag ${checkedCount === totalCheckable ? 'ok' : ''}" style="margin-left:6px;">
+                ${checkedCount === totalCheckable ? '✓ Todo listo' : `${checkedCount} / ${totalCheckable} tildados`}
+              </span>
+            </div>
+            ${checkedCount > 0 ? '<button type="button" id="btnClearPreRaidChecks" style="padding:3px 9px; font-size:11px;">Limpiar tildes del mapa</button>' : ''}
+          </div>`
+        : '';
 
       const filteredQuests = (curMap.quests || []).filter(q => {
         if (!filter || curMap.map.toLowerCase().includes(filter)) return true;
@@ -992,6 +1057,7 @@
       }).join('');
 
       box.innerHTML = `
+        ${prepBarHtml}
         <div class="grid-3">
           <div class="map-block" style="margin:0; border-color:${keys.length ? 'var(--sand)' : 'var(--border)'};">
             <div style="font-size:12px; font-weight:700; color:var(--sand); margin-bottom:6px;">🔑 LLAVES PARA LLEVAR (${keys.length})</div>
@@ -1011,6 +1077,27 @@
         </div>
         ${questsHtml || '<p style="color:var(--muted);">Sin misiones para ese filtro.</p>'}
       `;
+      box.querySelectorAll('.preraid-chk').forEach(cb => {
+        cb.addEventListener('change', () => {
+          let cur = {};
+          try { cur = JSON.parse(localStorage.getItem('tarkoide_preraid_checks_v1') || '{}') || {}; } catch (e) { cur = {}; }
+          if (cb.checked) cur[cb.dataset.chkkey] = true;
+          else delete cur[cb.dataset.chkkey];
+          try { localStorage.setItem('tarkoide_preraid_checks_v1', JSON.stringify(cur)); } catch (e) {}
+          renderRaidPlan();
+        });
+      });
+      const btnClearChk = document.getElementById('btnClearPreRaidChecks');
+      if (btnClearChk) {
+        btnClearChk.addEventListener('click', () => {
+          let cur = {};
+          try { cur = JSON.parse(localStorage.getItem('tarkoide_preraid_checks_v1') || '{}') || {}; } catch (e) { cur = {}; }
+          Object.keys(cur).forEach(k => { if (k.startsWith(chkPrefix)) delete cur[k]; });
+          try { localStorage.setItem('tarkoide_preraid_checks_v1', JSON.stringify(cur)); } catch (e) {}
+          renderRaidPlan();
+          toast('Tildes de ' + curMap.map + ' reiniciados');
+        });
+      }
       box.querySelectorAll('.raid-jump-quest').forEach(btn => {
         btn.addEventListener('click', () => jumpToQuestInMisiones(btn.dataset.qname, 'Activa'));
       });
@@ -1276,7 +1363,7 @@
         const chainHtml = q.total_chain_unlocks > 0
           ? `<span class="tag ok" title="Desbloquea directo: ${esc((q.direct_unlocks || []).join(', '))}">+${q.total_chain_unlocks} misiones</span>`
           : '<span style="color:var(--muted);">0</span>';
-        const routeBtn = `<button type="button" class="btnShowRoute" data-qid="${esc(q.quest_id)}" style="padding:3px 7px; font-size:11px; margin-right:6px;">Ver ruta</button>`;
+        const routeBtn = `<button type="button" class="btnShowRoute" data-qid="${esc(q.quest_id)}" data-qname="${esc(q.name)}" data-qstatus="${esc(st)}" style="padding:3px 7px; font-size:11px; margin-right:6px;">Ver ruta</button>`;
         return `
           <tr style="${rowOpacity}">
             <td>${i + 1}</td>
@@ -1370,7 +1457,46 @@
                 </div>`
               : '';
 
-            rCell.innerHTML = condsHtml + prereqHtml + downHtml + rewardsHtml;
+            const curQStatus = btn.dataset.qstatus || 'Futura';
+            const curQName = btn.dataset.qname || rt.target_name || qid;
+            const manualBtns = [];
+            if (curQStatus !== 'Completada') {
+              manualBtns.push(`<button type="button" class="primary btnManualQuestStatus" data-qid="${esc(qid)}" data-qname="${esc(curQName)}" data-target="Completada" style="padding:4px 9px; font-size:11px;">✓ Marcar como Completada</button>`);
+            }
+            if (curQStatus !== 'Activa') {
+              manualBtns.push(`<button type="button" class="btnManualQuestStatus" data-qid="${esc(qid)}" data-qname="${esc(curQName)}" data-target="Activa" style="padding:4px 9px; font-size:11px;">● Marcar como Activa</button>`);
+            }
+            const manualBarHtml = `
+              <div class="row" style="justify-content:space-between; margin:10px 0 0; padding-top:8px; border-top:1px solid var(--border); font-size:12px;">
+                <span style="color:var(--muted);">Ajuste manual (aditivo · sin borrar historial): estado actual <b>${esc(curQStatus)}</b></span>
+                <div class="row" style="margin:0; gap:6px;">${manualBtns.join('')}</div>
+              </div>
+            `;
+
+            rCell.innerHTML = condsHtml + prereqHtml + downHtml + rewardsHtml + manualBarHtml;
+            rCell.querySelectorAll('.btnManualQuestStatus').forEach(mBtn => {
+              mBtn.addEventListener('click', async () => {
+                const targetSt = mBtn.dataset.target;
+                const qLabel = mBtn.dataset.qname;
+                const ok = confirm(`¿Marcar "${qLabel}" como ${targetSt} en ${state.mode}?\n\nEl cambio es aditivo y se sincroniza automáticamente con tu almacenamiento activo.`);
+                if (!ok) return;
+                showLoading(`Marcando "${qLabel}" como ${targetSt}...`, 'Guardando de forma aditiva y actualizando vistas');
+                try {
+                  const res = await api('/api/quests/set-status', {
+                    method: 'POST',
+                    headers: {'Content-Type':'application/json'},
+                    body: JSON.stringify({ mode: state.mode, quest_id: mBtn.dataset.qid, target_status: targetSt })
+                  });
+                  const ttNote = (res.tarkovtracker_pushed > 0) ? ` · TarkovTracker +${res.tarkovtracker_pushed}` : '';
+                  toast(`"${qLabel}" marcada como ${targetSt}${ttNote}`);
+                  await loadAll();
+                } catch (err) {
+                  toast('Error al actualizar estado: ' + err.message);
+                } finally {
+                  hideLoading();
+                }
+              });
+            });
           } catch (err) {
             rCell.innerHTML = '<span style="color:var(--red); font-size:12px;">Error al calcular ruta: ' + esc(err.message) + '</span>';
           }
@@ -1889,19 +2015,52 @@
       }
     }
 
-    async function copyBriefForAnyAI() {
+    async function copyBriefForAnyAI(customToast = '') {
       try {
         const resp = await fetch('/api/brief.md?mode=' + encodeURIComponent(state.mode));
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
         const text = await resp.text();
         await navigator.clipboard.writeText(text);
-        toast('Progreso de ' + state.mode + ' copiado — pegalo (Ctrl+V) en DeepSeek, ChatGPT, Claude o Gemini');
+        toast(customToast || ('Progreso de ' + state.mode + ' copiado — pegalo (Ctrl+V) en DeepSeek, ChatGPT, Claude o Gemini'));
+        return true;
       } catch (err) {
         toast('No se pudo copiar el resumen: ' + err.message);
+        return false;
       }
     }
 
-    document.getElementById('btnCopyForAnyAI2').addEventListener('click', copyBriefForAnyAI);
+    document.getElementById('btnCopyForAnyAI2').addEventListener('click', () => copyBriefForAnyAI());
+
+    document.querySelectorAll('.btnLaunchWebAi').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const aiName = btn.dataset.ai || 'tu IA';
+        const aiUrl = btn.dataset.url;
+        const ok = await copyBriefForAnyAI(`Progreso de ${state.mode} copiado — abriendo ${aiName} (apretá Ctrl+V y Enter)`);
+        if (ok && aiUrl) {
+          window.open(aiUrl, '_blank', 'noopener');
+        }
+      });
+    });
+
+    const btnCopyGem = document.getElementById('btnCopyGemInstructions');
+    if (btnCopyGem) {
+      btnCopyGem.addEventListener('click', async () => {
+        const gemPrompt = [
+          'Sos Tarkoide, mi asistente táctico de Escape from Tarkov.',
+          'Antes de responder sobre mis misiones, mapas, llaves, ítems FIR o rutas de desbloqueo, consultá siempre mi archivo actualizado "TARKOIDE_Estado_IA.md" en Google Drive.',
+          'Respondeme en español rioplatense, de forma concisa y accionable:',
+          '- Priorizá superposición de misiones por mapa y cadenas de desbloqueo (Kappa, municiones, equipamiento).',
+          '- Recordame llaves, marcadores, bengalas, ítems a plantar y equipamiento obligatorio antes del raid.',
+          '- Nunca inventes estados de misiones: usá exclusivamente los datos reales de TARKOIDE_Estado_IA.md.'
+        ].join('\n');
+        try {
+          await navigator.clipboard.writeText(gemPrompt);
+          toast('Instrucciones del Gem copiadas — pegalas en gemini.google.com → Gems → Nuevo Gem');
+        } catch (err) {
+          toast('Error al copiar instrucciones: ' + err.message);
+        }
+      });
+    }
 
     async function runLiveSync(showToast = false) {
       const dot = document.getElementById('syncDot');
@@ -2382,7 +2541,20 @@
       } catch (e) {}
     });
 
-    loadAll().then(() => runLiveSync(false));
+    async function checkForUpdates() {
+      const upd = await safeApi('/api/updates/check');
+      const link = document.getElementById('updateBadgeLink');
+      if (upd && upd.update_available && link) {
+        link.href = upd.release_url || 'https://github.com/rctomykogami/Tarkoide/releases';
+        link.textContent = `↑ v${upd.latest_version} disponible`;
+        link.style.display = 'inline-block';
+      }
+    }
+
+    loadAll().then(() => {
+      runLiveSync(false);
+      checkForUpdates();
+    });
   </script>
 </body>
 </html>

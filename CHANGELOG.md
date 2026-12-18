@@ -2,6 +2,22 @@
 
 Todas las novedades relevantes de **TARKOIDE** siguen [Semantic Versioning](https://semver.org/).
 
+## [v1.0.0-beta.2.3] — 2026-12-18
+
+Auditoría completa contra las **498 páginas de la Wiki oficial de Escape from Tarkov**, arrastre automático en misiones con **Transit**, bengalas, tildes Pre-Raid, ajuste manual de misiones, detector de actualizaciones y accesos directos a cualquier IA.
+
+### Agregado
+- **Arrastre automático en misiones con Transit (Checklist Pre-Raid):** si una misión usa Transit sin pasar por el stash (ej. *Special Comms* Woods → Reserve, *Saving Private Roman*, *Beneath The Streets*, *The Price of Independence*), el mapa de salida ahora incluye automáticamente las llaves, marcadores, bengalas e ítems a plantar necesarios para el mapa destino (etiquetados `↳ Tras transit → Mapa`).
+- **Tildes interactivos en el Checklist Pre-Raid:** casillas persistentes por mapa para ir tildando llaves, marcadores, bengalas, ítems y equipo mientras armás el loadout, con contador de avance y botón *Limpiar tildes del mapa*.
+- **Ajuste manual en 1 clic desde `Ver ruta`:** botones discretos para marcar cualquier misión como **Completada** o **Activa** de forma 100 % aditiva (sin borrar historial y sincronizando automáticamente con Local / Google Sheets / TarkovTracker).
+- **Aviso automático de nuevas versiones:** consulta silenciosa a GitHub Releases al abrir TARKOIDE (totalmente tolerante a modo offline) con enlace directo en la barra superior cuando hay una versión más nueva.
+- **Accesos directos a cualquier IA web + más conectores MCP:** botones dedicados en *Conectar IA & Google* para copiar progreso y abrir directo **Gemini**, **ChatGPT**, **Claude** o **DeepSeek**, guía rápida con instrucciones listas para armar un **Gem de Gemini** conectado a Drive, y conectores MCP en 1 clic sumando **VS Code (Copilot)**, **Windsurf** y **LM Studio** junto a Antigravity, Claude Desktop y Cursor.
+
+### Corregido contra la Wiki oficial (498 páginas auditadas)
+- **10 llaves reales que faltaban en `tarkov.dev` agregadas** (`schemaVersion = 3`): *Saving the Mole* (`TerraGroup science office key`), *Debtor* (`Chekannaya 15 apartment key`), *Following the Bread Crumbs* (`TerraGroup Labs manager's office room key`), *Health Care Privacy - Part 6* (`Keycard with a blue marking`), *Between Two Fires* (`Dorm overseer key`), *Hidden Layer* y *Offensive Reconnaissance* (`Knossos LLC facility key` / `Labrys access keycard`), *Hypotheses Testing* (`Labrys access keycard`), *Beneath The Streets* y *Quality Standard* (`TerraGroup Labs access keycard`).
+- **Detección automática de bengalas (`RSP-30` roja, amarilla y verde):** todas las misiones con `useItem` de bengala o extracción `(Flare)` (*Airmail*, *Payback*, *Administrator*, *The Price of Independence*, *Trouble in the Big City*, *Belka and Strelka*, *Cease Fire!*) ahora aparecen en *Marcadores, bengalas e ítems a plantar*.
+- **Mapa faltante en *Belka and Strelka*** (`Customs`) y **conteos de bajas (`(x20)`, `(x10)`, `(x6)`, etc.)** agregados automáticamente en objetivos `shoot`.
+
 ## [v1.0.0-beta.2.2] — 2026-12-17
 
 Auditoría completa de las 971 misiones de EFT 1.0 (`regular` + `pvp-season`), limpieza del Checklist Pre-Raid y sincronización automática de versión.
