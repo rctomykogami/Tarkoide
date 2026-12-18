@@ -982,8 +982,10 @@
               if (o.keys && o.keys.length) badges.push(`<span class="tag warn">🔑 ${esc(o.keys.join(', '))}</span>`);
               if (o.marker) badges.push(`<span class="tag kappa">📦 ${esc(o.marker)}</span>`);
               if (o.plant_items && o.plant_items.length) badges.push(`<span class="tag kappa">📦 ${esc(o.plant_items.join(', '))}</span>`);
+              if (o.flare) badges.push(`<span class="tag warn">🧨 ${esc(o.flare)}</span>`);
               if (o.found_in_raid) badges.push('<span class="tag ok">FIR</span>');
-              return `<li style="margin:3px 0;">${esc(o.description || o.type)} ${badges.join(' ')}</li>`;
+              const transitTag = o.transit_to ? `<span class="tag" style="margin-right:4px; border-color:var(--sand); color:var(--sand);">↳ Tras transit → ${esc(o.transit_to)}</span>` : '';
+              return `<li style="margin:3px 0;">${transitTag}${esc(o.description || o.type)} ${badges.join(' ')}</li>`;
             }).join('') || '<li style="color:var(--muted);">Sin objetivos específicos de mapa</li>'}
           </ul>
         </div>`;
@@ -996,7 +998,7 @@
             ${keysHtml}
           </div>
           <div class="map-block" style="margin:0; border-color:${bring.length ? 'var(--sand)' : 'var(--border)'};">
-            <div style="font-size:12px; font-weight:700; color:var(--sand); margin-bottom:6px;">📦 MARCADORES E ÍTEMS A PLANTAR (${bring.length})</div>
+            <div style="font-size:12px; font-weight:700; color:var(--sand); margin-bottom:6px;">📦 MARCADORES, BENGALAS E ÍTEMS A PLANTAR (${bring.length})</div>
             ${bringHtml}
           </div>
           <div class="map-block" style="margin:0; border-color:${gear.length ? 'var(--sand)' : 'var(--border)'};">

@@ -2172,6 +2172,101 @@ class TestTarkoideAI(unittest.TestCase):
             "Vestir: Ushanka ear flap hat (+1) + Scav Vest (+1)",
         )
 
+    def test_transit_carry_over_flares_and_wiki_verified_keys(self) -> None:
+        # Verify Special Comms (Transit Woods -> Reserve) carries Bulbex cable cutter onto Woods,
+        # and Airmail / Price of Independence detect red & yellow signal flares automatically!
+        q_sc = "a" * 24  # active in self.snapshot (PvpSeason)
+        q_fl = "b" * 24  # active in self.snapshot (PvpSeason)
+        rich = {
+            q_sc: {
+                "id": q_sc,
+                "name": "Special Comms",
+                "trader": {"name": "Prapor"},
+                "map": None,
+                "objectives": [
+                    {
+                        "id": "sc1",
+                        "type": "plantItem",
+                        "description": "Stash a Military cable at the boulder next to RUAF gate on Woods",
+                        "optional": False,
+                        "count": 1,
+                        "maps": [{"name": "Woods"}],
+                        "items": [{"id": "mc1", "name": "Military cable"}],
+                    },
+                    {
+                        "id": "sc2",
+                        "type": "extract",
+                        "description": "Use the transit from Woods to Reserve",
+                        "optional": False,
+                        "count": 1,
+                        "maps": [{"name": "Woods"}],
+                        "items": [],
+                    },
+                    {
+                        "id": "sc3",
+                        "type": "plantItem",
+                        "description": "Stash a Bulbex cable cutter at the sandbags next to LAV III on Reserve",
+                        "optional": False,
+                        "count": 1,
+                        "maps": [{"name": "Reserve"}],
+                        "items": [{"id": "bx1", "name": "Bulbex cable cutter"}],
+                    },
+                ],
+            },
+            q_fl: {
+                "id": q_fl,
+                "name": "Price of Independence Mini",
+                "trader": {"name": "Prapor"},
+                "map": None,
+                "objectives": [
+                    {
+                        "id": "fl1",
+                        "type": "extract",
+                        "description": "Use the transit from Customs to Lighthouse",
+                        "optional": False,
+                        "count": 1,
+                        "maps": [{"name": "Customs"}],
+                        "items": [],
+                    },
+                    {
+                        "id": "fl2",
+                        "type": "useItem",
+                        "description": "Launch a yellow signal flare at the pier on Lighthouse",
+                        "optional": False,
+                        "count": 1,
+                        "maps": [{"name": "Lighthouse"}],
+                        "items": [],
+                    },
+                    {
+                        "id": "fl3",
+                        "type": "extract",
+                        "description": "Survive and extract from Customs through Railroad Passage (Flare)",
+                        "optional": False,
+                        "count": 1,
+                        "maps": [{"name": "Customs"}],
+                        "items": [],
+                    },
+                ],
+            },
+        }
+        c = TarkoideConsolidator(self.snapshot, rich_catalog=rich)
+        rp = c.plan_raid("PvpSeason")
+        by_map = {m["map"]: m for m in rp["maps_ranked"]}
+
+        # Woods MUST include BOTH Military cable AND Bulbex cable cutter (carried over via Transit -> Reserve)!
+        woods_bring = {b["item_name"]: b for b in by_map["Woods"]["pre_raid_checklist"]["items_to_bring"]}
+        self.assertIn("Military cable", woods_bring)
+        self.assertIn("Bulbex cable cutter", woods_bring)
+        self.assertTrue(any("tras transit" in q for q in woods_bring["Bulbex cable cutter"]["quests"]))
+        sc_objs = by_map["Woods"]["quests"][0]["objectives"]
+        self.assertTrue(any(o.get("transit_to") == "Reserve" and "Bulbex" in o["description"] for o in sc_objs))
+
+        # Customs MUST include BOTH Green flare (direct extract) AND Yellow flare (carried over via Transit -> Lighthouse)!
+        cust_bring = {b["item_name"]: b for b in by_map["Customs"]["pre_raid_checklist"]["items_to_bring"]}
+        self.assertIn("RSP-30 reactive signal cartridge (Green)", cust_bring)
+        self.assertIn("RSP-30 reactive signal cartridge (Yellow)", cust_bring)
+        self.assertEqual(cust_bring["RSP-30 reactive signal cartridge (Yellow)"]["kind"], "Bengala")
+
 
 if __name__ == "__main__":
     unittest.main()

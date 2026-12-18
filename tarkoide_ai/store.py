@@ -27,7 +27,7 @@ NAMES_RE = re.compile(
 RECEIPT_RE = re.compile(r"^tarkoide2-recibo-([0-9a-f]{64})\.json$")
 
 TARKOV_DEV_JSON_BASE = "https://json.tarkov.dev"
-CATALOG_SCHEMA_VERSION = 2
+CATALOG_SCHEMA_VERSION = 3
 
 # Canonical map aliases: collapse duplicate EFT sub-queues into their main map
 MAP_CANONICAL_ALIASES: Dict[str, str] = {
@@ -37,12 +37,17 @@ MAP_CANONICAL_ALIASES: Dict[str, str] = {
     "The Lab (Dark)": "The Lab",
 }
 
-# Verified EFT 1.0 upstream data patches for known stale/cross-map tarkov.dev objectives:
+# Verified EFT 1.0 upstream data patches audited directly against the official EFT Wiki:
 # - Vitamins (5b478f68...): chemical container moved to Factory (unlocked), upstream still attached Shoreline W112 key.
 # - Golden Swag (5979ef79...): stash regular Zibbo moved to Dorm room 303, upstream still attached Trailer park cabin key.
 # - Chemical - Part 1 (5979fc26...): folder is in the unlocked blue train car; Dorm 220 key is handed over in Pt 1 and opens door in Pt 2.
 # - Work Smarter (675c1cf4...): secret exfil is on Customs only; upstream attached bogus The Labyrinth map.
 # - Counteraction (61a61c08...): description includes Reserve; upstream omitted Reserve map ID.
+# - Belka and Strelka (675c3507...): missing Customs map on flare extract objective.
+# - Missing required keys verified in EFT Wiki Initial Equipment / Related Quest Items tables:
+#   Between Two Fires, Debtor, Following the Bread Crumbs, Health Care Privacy - Part 6,
+#   Hidden Layer, Offensive Reconnaissance, Hypotheses Testing, Saving the Mole,
+#   Beneath The Streets, Quality Standard.
 EFT_1_0_OBJECTIVE_PATCHES: Dict[str, Dict[str, Any]] = {
     "5b478f6886f774464201225a": {
         "maps": ["55f2d3fd4bdc2d5f408b4567"],  # Factory only
@@ -59,6 +64,43 @@ EFT_1_0_OBJECTIVE_PATCHES: Dict[str, Dict[str, Any]] = {
     },
     "61a61c085d06a344766f3a29": {
         "add_maps": ["5704e5fad2720bc05b8b4567"],  # Add missing Reserve
+    },
+    "675c3507a06634b5110e3c1a": {
+        "maps": ["56f40101d2720b2a4d8b45d6"],  # Belka and Strelka: Customs (Railroad Passage Flare)
+    },
+    "6658eb28849643547f210708": {
+        "requiredKeys": [["664d4b0103ef2c61246afb56"]],  # Between Two Fires: Dorm overseer key
+    },
+    "6a5a9710671cbfe928bbfde2": {
+        "requiredKeys": [["63a39fc0af870e651d58e6ae"]],  # Debtor: Chekannaya 15 apartment key
+    },
+    "639ae49a5e3c9b787264d675": {
+        "requiredKeys": [["5c1e2a1e86f77431ea0ea84c"]],  # Following the Bread Crumbs: Labs manager's office room key
+    },
+    "6a6070549ba7daf0a3ca7ae9": {
+        "requiredKeys": [["5efde6b4f5448336730dbd61"]],  # Health Care Privacy - Part 6: Keycard with a blue marking
+    },
+    "67dbdd4d6a2e4b8e002b647d": {
+        "requiredKeys": [["679b9716597ba2ed120c3d3f"]],  # Hidden Layer: Knossos LLC facility key
+    },
+    "67dbe0f532ff08bfa13237a8": {
+        "maps": ["5704e554d2720bac5b8b456e", "6733700029c367a3d40b02af"],  # Offensive Reconnaissance: Shoreline -> Labyrinth
+        "requiredKeys": [
+            ["679b9716597ba2ed120c3d3f"],  # Knossos LLC facility key
+            ["679b9819a2f2dd4da9023512"],  # Labrys access keycard
+        ],
+    },
+    "67dbe16ece16a02860ed9d33": {
+        "requiredKeys": [["679b9819a2f2dd4da9023512"]],  # Hypotheses Testing: Labrys access keycard
+    },
+    "6575a64d3fc09bdfb38b713d": {
+        "requiredKeys": [["658199aa38c79576a2569e13"]],  # Saving the Mole: TerraGroup science office key
+    },
+    "66aba85403e0ee310104287a": {
+        "requiredKeys": [["5c94bbff86f7747ee735c08f"]],  # Beneath The Streets: TerraGroup Labs access keycard
+    },
+    "6672e47f25ab92726912c3e5": {
+        "requiredKeys": [["5c94bbff86f7747ee735c08f"]],  # Quality Standard: TerraGroup Labs access keycard
     },
 }
 
@@ -125,7 +167,7 @@ def enrich_objective_description(
             return f"{prefix}: {item_lbl}"
 
     # Append quantity when count > 1 and the text doesn't already contain that number
-    if qty > 1 and otype in ("giveItem", "findItem", "plantItem"):
+    if qty > 1 and otype in ("giveItem", "findItem", "plantItem", "shoot"):
         qty_plain = str(qty)
         qty_comma = f"{qty:,}"
         if qty_plain not in text and qty_comma not in text:

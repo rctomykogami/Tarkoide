@@ -6,6 +6,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from .config import default_app_data_dir, load_config
@@ -581,8 +582,81 @@ class TarkoideConsolidator:
             extra_w = f" (+{len(wearing) - 3})" if len(wearing) > 3 else ""
             return f"Vestir: {', '.join(shown_w)}{extra_w}"
 
+        TRANSIT_RE = re.compile(
+            r"transit\s+from\s+(.+?)\s+to\s+(.+?)(?:\s*\(|$)", re.IGNORECASE
+        )
+
+        def _detect_flare_item(otype_s: str, desc_s: str) -> Optional[str]:
+            dl = desc_s.lower()
+            if otype_s == "useItem" and "flare" in dl:
+                if "red" in dl:
+                    return "RSP-30 reactive signal cartridge (Red)"
+                if "yellow" in dl:
+                    return "RSP-30 reactive signal cartridge (Yellow)"
+                if "green" in dl:
+                    return "RSP-30 reactive signal cartridge (Green)"
+                return "Signal flare cartridge"
+            if otype_s == "extract" and "(flare)" in dl:
+                return "RSP-30 reactive signal cartridge (Green)"
+            return None
+
+        def _parse_transit_edges(objs_list: List[Dict[str, Any]]) -> Dict[str, List[str]]:
+            edges: Dict[str, List[str]] = defaultdict(list)
+            for ob in objs_list:
+                if not isinstance(ob, dict) or ob.get("optional"):
+                    continue
+                dtxt = str(ob.get("description") or "")
+                m_tr = TRANSIT_RE.search(dtxt)
+                if not m_tr:
+                    continue
+                src_m = normalize_map_name(m_tr.group(1).strip(" ."))
+                dst_m = normalize_map_name(m_tr.group(2).strip(" ."))
+                if src_m and dst_m and src_m != dst_m and dst_m not in edges[src_m]:
+                    edges[src_m].append(dst_m)
+            return edges
+
+        def _downstream_transit_maps(edges: Dict[str, List[str]], start_m: str) -> List[str]:
+            ordered: List[str] = []
+            seen = {start_m}
+            queue = list(edges.get(start_m) or [])
+            while queue:
+                nxt = queue.pop(0)
+                if nxt in seen:
+                    continue
+                seen.add(nxt)
+                ordered.append(nxt)
+                for hop in edges.get(nxt) or []:
+                    if hop not in seen:
+                        queue.append(hop)
+            return ordered
+
+        def _obj_has_tactical_prep(raw_obj: Dict[str, Any]) -> bool:
+            if not isinstance(raw_obj, dict) or raw_obj.get("optional"):
+                return False
+            otype_s = str(raw_obj.get("type") or "")
+            desc_s = str(raw_obj.get("description") or "")
+            if raw_obj.get("requiredKeys"):
+                return True
+            if isinstance(raw_obj.get("markerItem"), dict) and raw_obj["markerItem"].get("name"):
+                return True
+            if otype_s == "plantItem" and (raw_obj.get("items") or []):
+                return True
+            if _detect_flare_item(otype_s, desc_s):
+                return True
+            if raw_obj.get("wearing") or raw_obj.get("wearingGroups") or raw_obj.get("usingWeapon"):
+                return True
+            tf, tu = raw_obj.get("timeFromHour"), raw_obj.get("timeUntilHour")
+            if tf is not None and tu is not None and int(tf) != int(tu):
+                return True
+            return False
+
         def _extract_obj_tactical(
-            raw_obj: Dict[str, Any], target_m: str, q_name: str, q_trader: str
+            raw_obj: Dict[str, Any],
+            target_m: str,
+            q_name: str,
+            q_trader: str,
+            q_label_override: Optional[str] = None,
+            transit_to: str = "",
         ) -> Dict[str, Any]:
             otype = str(raw_obj.get("type") or "")
             raw_items = raw_obj.get("items") or []
@@ -599,9 +673,11 @@ class TarkoideConsolidator:
                 if cname and cname not in obj_maps:
                     obj_maps.append(cname)
 
+            q_tag = q_label_override or q_name
             obj_keys_labels: List[str] = []
             obj_marker_label = ""
             obj_plant_labels: List[str] = []
+            obj_flare_label = ""
 
             if not opt and target_m:
                 # 1. Required keys
@@ -620,8 +696,8 @@ class TarkoideConsolidator:
                         slot = map_keys[target_m].setdefault(
                             klabel, {"key_name": klabel, "quests": []}
                         )
-                        if q_name not in slot["quests"]:
-                            slot["quests"].append(q_name)
+                        if q_tag not in slot["quests"]:
+                            slot["quests"].append(q_tag)
 
                 # 2. Marker items (MS2000 Marker, Signal Jammer, Wi-Fi Camera)
                 mk = raw_obj.get("markerItem")
@@ -633,8 +709,8 @@ class TarkoideConsolidator:
                         mname, {"item_name": mname, "count": 0, "kind": "Marcador", "quests": []}
                     )
                     bslot["count"] += mqty
-                    if q_name not in bslot["quests"]:
-                        bslot["quests"].append(q_name)
+                    if q_tag not in bslot["quests"]:
+                        bslot["quests"].append(q_tag)
 
                 # 3. Plant items (both exact items and multi-variant choices like Gunpowder / Obdolbos)
                 if otype == "plantItem":
@@ -647,10 +723,22 @@ class TarkoideConsolidator:
                             pname, {"item_name": pname, "count": 0, "kind": "Plantar", "quests": []}
                         )
                         bslot["count"] += pqty
-                        if q_name not in bslot["quests"]:
-                            bslot["quests"].append(q_name)
+                        if q_tag not in bslot["quests"]:
+                            bslot["quests"].append(q_tag)
 
-                # 4. Gear, Weapon & Time-of-day requirements
+                # 4. Signal Flares (`useItem` flare objectives and `(Flare)` extracts)
+                flare_name = _detect_flare_item(otype, desc)
+                if flare_name:
+                    fqty = int(raw_obj.get("count") or 1)
+                    obj_flare_label = f"{flare_name} x{fqty}" if fqty > 1 else flare_name
+                    bslot = map_bring[target_m].setdefault(
+                        flare_name, {"item_name": flare_name, "count": 0, "kind": "Bengala", "quests": []}
+                    )
+                    bslot["count"] += fqty
+                    if q_tag not in bslot["quests"]:
+                        bslot["quests"].append(q_tag)
+
+                # 5. Gear, Weapon & Time-of-day requirements
                 weapons = [str(w) for w in (raw_obj.get("usingWeapon") or []) if w]
                 w_total = int(raw_obj.get("usingWeaponCount") or len(weapons))
                 t_from = raw_obj.get("timeFromHour")
@@ -667,7 +755,7 @@ class TarkoideConsolidator:
                     gear_parts.append(f"Horario: {int(t_from):02d}:00–{int(t_until):02d}:00")
                 if gear_parts:
                     req_txt = " · ".join(gear_parts)
-                    rec = {"quest_name": q_name, "trader": q_trader, "requirement": req_txt}
+                    rec = {"quest_name": q_tag, "trader": q_trader, "requirement": req_txt}
                     if rec not in map_gear[target_m]:
                         map_gear[target_m].append(rec)
 
@@ -681,6 +769,8 @@ class TarkoideConsolidator:
                 "keys": obj_keys_labels,
                 "marker": obj_marker_label,
                 "plant_items": obj_plant_labels,
+                "flare": obj_flare_label,
+                "transit_to": transit_to,
             }
 
         for q in active:
@@ -696,6 +786,7 @@ class TarkoideConsolidator:
 
             rich_task = self._get_rich_task(mode, q.quest_id)
             raw_objs = (rich_task.get("objectives") if rich_task else None) or q.objectives
+            transit_edges = _parse_transit_edges(raw_objs)
 
             if not target_maps:
                 any_objs = [
@@ -737,6 +828,30 @@ class TarkoideConsolidator:
                     if not chosen_raw:
                         continue
                     map_objs = [_extract_obj_tactical(o, m, q.name, q.trader) for o in chosen_raw]
+
+                    # Transit Carry-Over: when quest transits from `m` to downstream map(s) without returning to stash,
+                    # carry over every key / marker / plant item / flare / gear needed on the destination map(s)!
+                    for dst_m in _downstream_transit_maps(transit_edges, m):
+                        for o in raw_objs:
+                            if not _obj_has_tactical_prep(o):
+                                continue
+                            o_maps = [
+                                normalize_map_name(str(mp.get("name") or "") if isinstance(mp, dict) else str(mp or ""))
+                                for mp in (o.get("maps") or [])
+                                if (mp.get("name") if isinstance(mp, dict) else mp)
+                            ]
+                            if dst_m in o_maps and m not in o_maps:
+                                map_objs.append(
+                                    _extract_obj_tactical(
+                                        o,
+                                        m,
+                                        q.name,
+                                        q.trader,
+                                        q_label_override=f"{q.name} (tras transit → {dst_m})",
+                                        transit_to=dst_m,
+                                    )
+                                )
+
                     by_map[m].append(
                         {
                             "quest_id": q.quest_id,
