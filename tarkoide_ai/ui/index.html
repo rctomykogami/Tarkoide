@@ -2195,11 +2195,17 @@
     });
 
     async function pickOcrPath(mode) {
+      const btnFile = document.getElementById('btnPickOcrFile');
+      const btnFolder = document.getElementById('btnPickOcrFolder');
+      if (btnFile) btnFile.disabled = true;
+      if (btnFolder) btnFolder.disabled = true;
+      toast(mode === 'file' ? 'Abriendo explorador para elegir captura...' : 'Abriendo explorador para elegir carpeta...');
       try {
+        const currentPath = (document.getElementById('ocrPathInput').value || '').trim();
         const res = await api('/api/actions/pick-path', {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ mode })
+          body: JSON.stringify({ mode, current_path: currentPath })
         });
         if (res && res.path) {
           document.getElementById('ocrPathInput').value = res.path;
@@ -2207,6 +2213,9 @@
         }
       } catch (err) {
         toast('Error al abrir selector: ' + err.message);
+      } finally {
+        if (btnFile) btnFile.disabled = false;
+        if (btnFolder) btnFolder.disabled = false;
       }
     }
 
@@ -2226,6 +2235,19 @@
         });
         const files = res.scanned_files || [];
         const diffs = res.differences || [];
+        const skippedSel = res.skipped_selected_rows || [];
+        const skippedSelHtml = skippedSel.length
+          ? `<div class="map-block" style="margin-top:10px; border-color:var(--sand); font-size:12px;">
+              <b style="color:var(--sand);">⚠️ Fila(s) seleccionada(s) en beige omitida(s) en recorte (${skippedSel.length}):</b>
+              <div style="margin:5px 0;">
+                ${skippedSel.map(s => `<div>• <b>${esc(s.text)}</b> <span style="color:var(--muted);">(${esc(s.file)})</span></div>`).join('')}
+              </div>
+              <div style="color:var(--muted);">
+                En Escape from Tarkov, la misión clickeada se pinta de beige y tapa su color real (azul/marrón).
+                Para leerla por OCR sacá la captura a <b>pantalla completa</b> o hacé clic en otra misión antes de recortar — o marcála en 1 clic desde <b>Misiones → Ver ruta → ✓ Marcar como Completada</b>.
+              </div>
+            </div>`
+          : '';
         const filesHtml = files.length
           ? `<div class="map-block" style="margin-top:12px;">
               <h3>Capturas analizadas (${res.images_ok || 0} de Tarkov · ${res.images_skipped || 0} ignoradas)</h3>
@@ -2270,6 +2292,7 @@
 
         out.innerHTML = `
           ${filesHtml}
+          ${skippedSelHtml}
           ${diffsHtml}
           <div class="grid-2" style="margin-top:12px;">
             <div class="map-block">

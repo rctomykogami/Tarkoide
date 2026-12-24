@@ -26,12 +26,16 @@ from tarkoide_ai.config import (
 from tarkoide_ai.consolidator import TarkoideConsolidator
 from tarkoide_ai.google_cloud import (
     CANONICAL_SHEETS,
+    GoogleAuthError,
     apply_ocr_reconciliation_directly_to_sheets,
     build_create_spreadsheet_payload,
     cloud_cache_file_path,
     generate_pkce_pair,
+    get_valid_access_token,
+    load_saved_tokens,
     read_account_profile_from_sheet,
     sanitize_cell_value,
+    save_tokens,
     sync_local_logs_directly_to_sheets,
     upload_or_update_drive_markdown,
     write_account_profile_to_sheet,
@@ -88,6 +92,7 @@ from tarkoide_ai.tarkov_tracker import (
     save_tracker_token,
 )
 from tarkoide_ai.updates import check_latest_github_release, is_newer_version
+from tarkoide_ai.win_dialogs import _format_filter_specs, _run_win32_ifile_dialog
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -2381,6 +2386,164 @@ class TestTarkoideAI(unittest.TestCase):
                     os.environ.pop("TARKOIDE_APP_DATA", None)
                 else:
                     os.environ["TARKOIDE_APP_DATA"] = prev_env
+
+    def test_ocr_cropped_sidebars_horizontal_merge_beige_skip_win32_dialogs_and_oauth_invalid_grant(
+        self,
+    ) -> None:
+        import sys
+        from unittest.mock import patch
+
+        # 1. Cropped vertical EFT sidebar WITH NO HEADER TEXT (pure mid-list scroll) -> MUST accept as eft_traders_tasks!
+        crop_no_header = {
+            "file": "crop_midlist.png",
+            "ok": True,
+            "width": 572,
+            "height": 697,
+            "lines": [
+                {"text": "Nostalgia", "x": 54, "y": 29, "width": 76, "height": 15, "row_bg_rgb": [33, 23, 9], "lock_red_px": 0, "row_green_px": 0},
+                {"text": "Dragnet", "x": 54, "y": 236, "width": 67, "height": 15, "row_bg_rgb": [12, 23, 29], "lock_red_px": 0, "row_green_px": 0},
+                {"text": "p Every Hunter Knows This", "x": 21, "y": 300, "width": 242, "height": 18, "row_bg_rgb": [15, 26, 31], "lock_red_px": 0, "row_green_px": 0},
+            ],
+        }
+        # 2. Cropped sidebar with ESSENTIAL TASKS + split em-dash fragments + beige selected row + build watermark
+        crop_split = {
+            "file": "crop_jaeger.png",
+            "ok": True,
+            "width": 576,
+            "height": 710,
+            "lines": [
+                {"text": "ESSENTIAL TASKS", "x": 54, "y": 35, "width": 157, "height": 14, "row_bg_rgb": [2, 3, 2], "lock_red_px": 0, "row_green_px": 0},
+                {"text": "v @ The Tarkov Shooter", "x": 54, "y": 87, "width": 199, "height": 18, "row_bg_rgb": [32, 23, 10], "lock_red_px": 0, "row_green_px": 0},
+                {"text": "- Part 3", "x": 258, "y": 93, "width": 68, "height": 15, "row_bg_rgb": [32, 23, 10], "lock_red_px": 0, "row_green_px": 0},
+                {"text": "The Survivalist Path - Thrifty", "x": 87, "y": 231, "width": 246, "height": 18, "row_bg_rgb": [159, 157, 144], "lock_red_px": 0, "row_green_px": 0},
+                {"text": "The Survivalist Path", "x": 87, "y": 438, "width": 169, "height": 18, "row_bg_rgb": [15, 26, 32], "lock_red_px": 0, "row_green_px": 0},
+                {"text": "- Wounded Beast", "x": 262, "y": 438, "width": 147, "height": 18, "row_bg_rgb": [14, 25, 31], "lock_red_px": 0, "row_green_px": 0},
+                {"text": "The Survivalist Path", "x": 87, "y": 576, "width": 169, "height": 18, "row_bg_rgb": [37, 12, 12], "lock_red_px": 15, "row_green_px": 0},
+                {"text": "- Cold Blooded", "x": 262, "y": 576, "width": 121, "height": 18, "row_bg_rgb": [37, 12, 12], "lock_red_px": 15, "row_green_px": 0},
+                {"text": "1.3.5_1 ag322", "x": 12, "y": 695, "width": 101, "height": 12, "row_bg_rgb": [43, 36, 25], "lock_red_px": 0, "row_green_px": 0},
+            ],
+        }
+        # 3. Non-EFT narrow screenshot without EFT colored rows -> MUST still be rejected!
+        non_eft_crop = {
+            "file": "discord_chat.png",
+            "ok": True,
+            "width": 500,
+            "height": 700,
+            "lines": [
+                {"text": "General voice channel", "x": 20, "y": 40, "width": 180, "height": 16, "row_bg_rgb": [49, 51, 56], "lock_red_px": 0, "row_green_px": 0},
+                {"text": "Hey ready for raid?", "x": 20, "y": 120, "width": 150, "height": 16, "row_bg_rgb": [49, 51, 56], "lock_red_px": 0, "row_green_px": 0},
+            ],
+        }
+
+        obs, files = extract_eft_structured_observations(
+            {"images": [crop_no_header, crop_split, non_eft_crop]}
+        )
+        self.assertTrue(files[0]["accepted"])
+        self.assertEqual(files[0]["screen_type"], "eft_traders_tasks")
+        self.assertTrue(files[1]["accepted"])
+        self.assertEqual(files[1]["screen_type"], "eft_traders_tasks")
+        self.assertEqual(files[1]["skipped_selected"], ["The Survivalist Path - Thrifty"])
+        self.assertFalse(files[2]["accepted"])
+        self.assertEqual(files[2]["screen_type"], "non_eft_other")
+
+        q_nos, q_drg, q_eh, q_ts3, q_thr, q_wb, q_cb = [f"{i}" * 24 for i in range(1, 8)]
+        mini_cat = {
+            q_nos: {"id": q_nos, "name": "Nostalgia", "trader": {"name": "Jaeger"}, "map": {"name": "Shoreline"}, "taskRequirements": []},
+            q_drg: {"id": q_drg, "name": "Dragnet", "trader": {"name": "Jaeger"}, "map": {"name": "Factory"}, "taskRequirements": []},
+            q_eh: {"id": q_eh, "name": "Every Hunter Knows This", "trader": {"name": "Jaeger"}, "map": {"name": "Woods"}, "taskRequirements": []},
+            q_ts3: {"id": q_ts3, "name": "The Tarkov Shooter - Part 3", "trader": {"name": "Jaeger"}, "map": {"name": "Any"}, "taskRequirements": []},
+            q_thr: {"id": q_thr, "name": "The Survivalist Path - Thrifty", "trader": {"name": "Jaeger"}, "map": {"name": "Woods"}, "taskRequirements": []},
+            q_wb: {"id": q_wb, "name": "The Survivalist Path - Wounded Beast", "trader": {"name": "Jaeger"}, "map": {"name": "Any"}, "taskRequirements": [{"task_id": q_thr, "status": ["complete"]}]},
+            q_cb: {"id": q_cb, "name": "The Survivalist Path - Cold Blooded", "trader": {"name": "Jaeger"}, "map": {"name": "Any"}, "taskRequirements": []},
+        }
+        rep = match_ocr_lines_to_catalog(obs, mini_cat)
+        self.assertEqual(
+            {q["name"] for q in rep["detected_active"]},
+            {"Nostalgia", "The Tarkov Shooter - Part 3"},
+        )
+        self.assertEqual(
+            {q["name"] for q in rep["detected_completed"]},
+            {"Dragnet", "Every Hunter Knows This", "The Survivalist Path - Wounded Beast"},
+        )
+        self.assertEqual(
+            {q["name"] for q in rep["detected_locked"]},
+            {"The Survivalist Path - Cold Blooded"},
+        )
+        # Selected beige Thrifty MUST NOT be marked Aceptada — instead inferred Completed via Wounded Beast!
+        self.assertEqual(
+            [q["name"] for q in rep["inferred_completed"]],
+            ["The Survivalist Path - Thrifty"],
+        )
+
+        # Diff rules: stale active screenshot MUST NOT downgrade an already-Completed quest,
+        # and inferred_completed catches missing (Sin registro) prerequisites cleanly!
+        diffs_crop = compare_ocr_with_current_progress(
+            rep,
+            [
+                {"quest_id": q_nos, "status": "Completada"},  # already done -> must NOT downgrade to Aceptada!
+                {"quest_id": q_drg, "status": "Completada"},
+                {"quest_id": q_eh, "status": "Completada"},
+                {"quest_id": q_wb, "status": "Completada"},
+                {"quest_id": q_ts3, "status": "Activa"},
+            ],
+        )
+        diff_names = {d["name"]: d for d in diffs_crop}
+        self.assertNotIn("Nostalgia", diff_names)
+        self.assertIn("The Survivalist Path - Thrifty", diff_names)
+        self.assertEqual(diff_names["The Survivalist Path - Thrifty"]["target_status"], "Completada")
+        self.assertEqual(diff_names["The Survivalist Path - Thrifty"]["kind"], "missing_in_tarkoide")
+
+        # 4. Native Windows IFileOpenDialog COM setup + filter spec formatting
+        self.assertEqual(
+            _format_filter_specs([("Capturas (*.png, *.jpg)", "*.png *.jpg *.jpeg")]),
+            [("Capturas (*.png, *.jpg)", "*.png;*.jpg;*.jpeg")],
+        )
+        if sys.platform == "win32":
+            self.assertEqual(
+                _run_win32_ifile_dialog(
+                    "Test File",
+                    Path.home(),
+                    pick_folder=False,
+                    filetypes=[("PNG", "*.png *.jpg")],
+                    dry_run_setup_only=True,
+                ),
+                "__SETUP_OK__",
+            )
+            self.assertEqual(
+                _run_win32_ifile_dialog(
+                    "Test Folder",
+                    Path.home(),
+                    pick_folder=True,
+                    dry_run_setup_only=True,
+                ),
+                "__SETUP_OK__",
+            )
+
+        # 5. Google OAuth invalid_grant auto-clears expired token & raises friendly Spanish error
+        with tempfile.TemporaryDirectory() as td:
+            adir = Path(td)
+            save_tokens(
+                {
+                    "access_token": "expired_tok",
+                    "refresh_token": "dead_refresh",
+                    "expires_at": 1,
+                },
+                app_dir=adir,
+            )
+            with patch(
+                "tarkoide_ai.google_cloud._token_post",
+                side_effect=GoogleAuthError(
+                    'Error OAuth token (400): {"error": "invalid_grant", "error_description": "Token has been expired or revoked."}'
+                ),
+            ):
+                with self.assertRaises(GoogleAuthError) as ctx:
+                    get_valid_access_token(
+                        client_id="12345.apps.googleusercontent.com",
+                        client_secret="sec",
+                        app_dir=adir,
+                    )
+            self.assertIn("vencio o fue revocada", str(ctx.exception))
+            self.assertIsNone(load_saved_tokens(app_dir=adir))
 
 
 if __name__ == "__main__":

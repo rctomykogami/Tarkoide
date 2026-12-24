@@ -1686,9 +1686,17 @@ def create_http_server(
 
                 if path == "/api/actions/pick-path":
                     mode_pick = str(req_obj.get("mode", "folder")).strip().lower()
-                    initial_dir = Path.home() / "Pictures" / "Screenshots"
-                    if not initial_dir.is_dir():
-                        initial_dir = Path.home() / "Pictures"
+                    cur_str = str(req_obj.get("current_path", "")).strip().strip('"').strip("'")
+                    initial_dir: Optional[Path] = None
+                    if cur_str:
+                        cand = Path(cur_str)
+                        if cand.is_file():
+                            initial_dir = cand.parent
+                        elif cand.is_dir():
+                            initial_dir = cand
+                    if initial_dir is None:
+                        cand_shots = Path.home() / "Pictures" / "Screenshots"
+                        initial_dir = cand_shots if cand_shots.is_dir() else (Path.home() / "Pictures")
 
                     if mode_pick == "file":
                         picked = pick_file_dialog(

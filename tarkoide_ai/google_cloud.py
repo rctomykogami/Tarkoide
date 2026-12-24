@@ -449,7 +449,16 @@ def get_valid_access_token(
     }
     if client_secret.strip():
         params["client_secret"] = client_secret.strip()
-    refreshed = _token_post(params)
+    try:
+        refreshed = _token_post(params)
+    except GoogleAuthError as exc:
+        if "invalid_grant" in str(exc).lower():
+            clear_tokens(app_dir=app_dir)
+            raise GoogleAuthError(
+                "Tu sesion de Google vencio o fue revocada. "
+                "Anda a 'Conectar IA & Google' -> '1. Iniciar sesion con Google' para reconectar en 1 clic."
+            ) from exc
+        raise
     tokens["access_token"] = refreshed["access_token"]
     tokens["expires_at"] = int(time.time()) + int(refreshed.get("expires_in", 3600)) - 60
     save_tokens(tokens, app_dir=app_dir)

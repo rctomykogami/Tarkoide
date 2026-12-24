@@ -98,13 +98,21 @@ UI_STOPWORDS = {
     "jaeger",
     "lightkeeper",
     "ref",
+    "loyalty level",
+    "loyalty level 1",
+    "loyalty level 2",
+    "loyalty level 3",
+    "loyalty level 4",
 }
 
 STATUS_HINT_RE = re.compile(
-    r"\b(active|ready(?:\s+to\s+complete)?|complete[d]?|failed|locked|available)\b",
+    r"\b(active[l!\|1]?|ready(?:\s+to\s+complete)?|complete[d]?|failed|locked|available)\b",
     re.IGNORECASE,
 )
-LEADING_ICON_NOISE_RE = re.compile(r"^(?:[a-z0-9@°•·»>\-\*\+\|]|ii|oo)\s+(?=[A-Z])")
+LEADING_ICON_NOISE_RE = re.compile(
+    r"^(?:[a-z0-9@°•·»>\-\*\+\|&~_]|_[a-z0-9]\.?|ii|oo)\s+(?=[A-Z@°•·»>\-\*\+\|&~_a-z0-9])"
+)
+VERSION_WATERMARK_RE = re.compile(r"^\d+\.\d+[\._]\d+")
 NON_ALNUM_RE = re.compile(r"[^a-z0-9\s]+")
 MULTISPACE_RE = re.compile(r"\s+")
 
@@ -127,6 +135,10 @@ EFT_TRADERS_MARKERS = (
     "show locked",
     "essential tasks",
     "operational tasks",
+    "loyalty level 1",
+    "loyalty level 2",
+    "loyalty level 3",
+    "loyalty level 4",
     "current attitude",
     "next loyalty level",
     "reward in next tasks",
@@ -152,17 +164,23 @@ EFT_CHARACTER_TASKS_MARKERS = (
 
 
 def strip_leading_icon_noise(raw_line: str) -> str:
-    """Remove 1-char OCR artifacts produced by EFT quest icons (e.g. 'p Scout' -> 'Scout')."""
+    """Remove leading OCR icon artifacts produced by EFT quest icons (e.g. 'v @ Scout', '_a. Drip-Out')."""
     s = raw_line.strip()
-    m = LEADING_ICON_NOISE_RE.match(s)
-    if m:
-        candidate = s[m.end() :].strip()
-        # Preserve valid English articles ("A Helping Hand", "A Shooter Born in Heaven")
+    for _ in range(3):
+        m = LEADING_ICON_NOISE_RE.match(s)
+        if not m:
+            break
         first_tok = s[: m.end()].strip()
+        # Preserve valid English articles ("A Helping Hand", "A Shooter Born in Heaven")
         if first_tok in ("A", "I"):
-            return s
-        if len(candidate) >= 4:
-            return candidate
+            break
+        candidate = s[m.end() :].strip()
+        if len(candidate) < 4:
+            break
+        if candidate[0].isupper() or LEADING_ICON_NOISE_RE.match(candidate):
+            s = candidate
+        else:
+            break
     return s
 
 
@@ -299,6 +317,90 @@ def classify_eft_row_visual_status(
     return None
 
 
+def _is_selected_beige_rgb(row_bg_rgb: Optional[Sequence[int]]) -> bool:
+    if not row_bg_rgb or len(row_bg_rgb) < 3:
+        return False
+    return min(int(row_bg_rgb[0]), int(row_bg_rgb[1]), int(row_bg_rgb[2])) >= 115
+
+
+def _count_eft_colored_sidebar_rows(
+    lines: Sequence[Dict[str, Any]], width: int, height: int
+) -> int:
+    """Count distinct Y-rows exhibiting EFT Traders->Tasks colored quest-card RGBs."""
+    is_landscape = width >= int(height * 1.15) if (width and height) else True
+    max_x = (
+        int(width * 0.30)
+        if (is_landscape and width)
+        else (int(width * 0.85) if width else 10_000)
+    )
+    row_band = max(28, int(height * 0.035)) if height else 28
+    distinct_ys: List[int] = []
+    for ln in lines:
+        bg = ln.get("row_bg_rgb")
+        if not bg:
+            continue
+        lx = int(ln.get("x") or 0)
+        ly = int(ln.get("y") or 0)
+        if lx >= max_x:
+            continue
+        st = classify_eft_row_visual_status(
+            bg,
+            lock_red_px=int(ln.get("lock_red_px") or 0),
+            row_green_px=int(ln.get("row_green_px") or 0),
+        )
+        if st in ("Completada", "Aceptada", "Bloqueada", "Aceptada (Lista para entregar)"):
+            if not any(abs(ly - prev_y) < row_band for prev_y in distinct_ys):
+                distinct_ys.append(ly)
+    return len(distinct_ys)
+
+
+def _merge_horizontal_sidebar_rows(
+    sidebar_lines: Sequence[Dict[str, Any]], height: int
+) -> List[Dict[str, Any]]:
+    """Merge horizontally split OCR fragments belonging to the same EFT sidebar quest row.
+
+    Windows.Media.Ocr frequently splits long em-dash quest names across two lines at the
+    same Y coordinate (e.g. `The Survivalist Path` + `- Wounded Beast`, delta-Y <= 8px),
+    while distinct EFT quest rows sit ~65-70px apart.
+    """
+    if not sidebar_lines:
+        return []
+    row_tol = max(12, int(height * 0.015))
+    ordered = sorted(
+        sidebar_lines, key=lambda item: (int(item.get("y") or 0), int(item.get("x") or 0))
+    )
+    bands: List[List[Dict[str, Any]]] = []
+    for ln in ordered:
+        ly = int(ln.get("y") or 0)
+        if not bands or abs(ly - int(bands[-1][0].get("y") or 0)) > row_tol:
+            bands.append([ln])
+        else:
+            bands[-1].append(ln)
+
+    merged: List[Dict[str, Any]] = []
+    for band in bands:
+        band.sort(key=lambda item: int(item.get("x") or 0))
+        parts = [str(it.get("text") or "").strip() for it in band if str(it.get("text") or "").strip()]
+        if not parts:
+            continue
+        row_bg = None
+        for it in reversed(band):
+            if it.get("row_bg_rgb") is not None:
+                row_bg = it.get("row_bg_rgb")
+                break
+        merged.append(
+            {
+                "text": " ".join(parts),
+                "x": int(band[0].get("x") or 0),
+                "y": int(band[0].get("y") or 0),
+                "row_bg_rgb": row_bg,
+                "lock_red_px": max(int(it.get("lock_red_px") or 0) for it in band),
+                "row_green_px": max(int(it.get("row_green_px") or 0) for it in band),
+            }
+        )
+    return merged
+
+
 def classify_screenshot_screen(img_doc: Dict[str, Any]) -> Tuple[str, str]:
     """Identify whether an OCR image is an EFT Tasks screen or a non-EFT screenshot."""
     lines = img_doc.get("lines") or []
@@ -316,19 +418,32 @@ def classify_screenshot_screen(img_doc: Dict[str, Any]) -> Tuple[str, str]:
     if traders_hits >= 2:
         return ("eft_traders_tasks", "Escape from Tarkov (Traders -> Tasks)")
 
+    width = int(img_doc.get("width") or 0)
+    height = int(img_doc.get("height") or 0)
+    is_narrow_crop = (width > 0 and height > 0) and (
+        width < int(height * 1.15) or width <= 820
+    )
+    colored_rows = _count_eft_colored_sidebar_rows(lines, width, height)
+    if is_narrow_crop and (
+        (traders_hits >= 1 and colored_rows >= 2) or colored_rows >= 3
+    ):
+        return (
+            "eft_traders_tasks",
+            "Escape from Tarkov (Traders -> Tasks · recorte)",
+        )
+
     char_hits = sum(1 for m in EFT_CHARACTER_TASKS_MARKERS if m in joined)
     if char_hits >= 3 and ("tasks" in joined or "location" in joined or "status" in joined):
         return ("eft_character_tasks", "Escape from Tarkov (Character -> Tasks)")
 
     # Compact/cropped screenshot: allow only if it has EFT/Tasks keywords and no terminal/IDE noise
-    width = int(img_doc.get("width") or 0)
-    height = int(img_doc.get("height") or 0)
     if width < 640 or height < 400:
         compact_eft_keywords = (
             "tasks",
             "essential tasks",
             "show completed",
             "show locked",
+            "loyalty level",
             "active",
             "ready",
             "completed",
@@ -444,6 +559,7 @@ def extract_eft_structured_observations(
         h = int(img.get("height") or 1080)
         lines = img.get("lines") or []
         rows_added = 0
+        file_skipped_selected: List[str] = []
 
         if screen_type == "eft_traders_tasks":
             is_landscape = w >= int(h * 1.15)
@@ -472,9 +588,11 @@ def extract_eft_structured_observations(
                 if lx < max_x and ("operational tasks" in txt_low or "main menu" in txt_low or "hideout" in txt_low):
                     op_y = min(op_y, ly)
 
+            # Collect sidebar candidate lines and merge horizontally split em-dash fragments
+            sidebar_candidates: List[Dict[str, Any]] = []
             for ln in lines:
                 raw_txt = str(ln.get("text") or "").strip()
-                if not raw_txt:
+                if not raw_txt or VERSION_WATERMARK_RE.match(raw_txt):
                     continue
                 lx = int(ln.get("x") or 0)
                 ly = int(ln.get("y") or 0)
@@ -482,23 +600,37 @@ def extract_eft_structured_observations(
                     continue
                 if ly < min_y or ly >= op_y or ly >= int(h * 0.96):
                     continue
+                sidebar_candidates.append(ln)
+
+            for ln in _merge_horizontal_sidebar_rows(sidebar_candidates, h):
+                raw_txt = str(ln.get("text") or "").strip()
+                if not raw_txt or VERSION_WATERMARK_RE.match(raw_txt):
+                    continue
 
                 cleaned = strip_leading_icon_noise(raw_txt)
                 norm = normalize_quest_text(cleaned)
                 if len(norm) < 4 or norm in UI_STOPWORDS:
                     continue
-                if "show completed" in norm or "show locked" in norm or "essential tasks" in norm:
+                if (
+                    "show completed" in norm
+                    or "show locked" in norm
+                    or "essential tasks" in norm
+                    or norm.startswith("loyalty level")
+                ):
                     continue
 
+                row_bg = ln.get("row_bg_rgb")
                 visual_status = classify_eft_row_visual_status(
-                    ln.get("row_bg_rgb"),
+                    row_bg,
                     lock_red_px=int(ln.get("lock_red_px") or 0),
                     row_green_px=int(ln.get("row_green_px") or 0),
                     selected_status=selected_status,
                 )
                 # On real EFT Traders->Tasks screenshots, skip rows whose visual status is indeterminate
                 # (e.g., selected beige row in a cropped sidebar with no right-panel header!)
-                if visual_status is None and ln.get("row_bg_rgb") is not None:
+                if visual_status is None and row_bg is not None:
+                    if _is_selected_beige_rgb(row_bg):
+                        file_skipped_selected.append(cleaned)
                     continue
                 observations.append((fname, cleaned, visual_status))
                 rows_added += 1
@@ -537,13 +669,32 @@ def extract_eft_structured_observations(
                     break
 
         else:
-            # Generic/synthetic compact screenshot
-            for ln in lines:
+            # Generic/synthetic compact screenshot — STILL honor row_bg_rgb when available
+            # so cropped EFT rows NEVER default blue/red/beige rows to "Aceptada"!
+            has_rgb = any(ln.get("row_bg_rgb") is not None for ln in lines)
+            iter_lines = _merge_horizontal_sidebar_rows(lines, h) if has_rgb else lines
+            for ln in iter_lines:
                 raw_txt = str(ln.get("text") or "").strip()
-                if not raw_txt:
+                if not raw_txt or VERSION_WATERMARK_RE.match(raw_txt):
                     continue
                 cleaned = strip_leading_icon_noise(raw_txt)
-                observations.append((fname, cleaned, detect_status_hint(raw_txt)))
+                norm = normalize_quest_text(cleaned)
+                if len(norm) < 4 or norm in UI_STOPWORDS:
+                    continue
+                row_bg = ln.get("row_bg_rgb")
+                if row_bg is not None:
+                    visual_status = classify_eft_row_visual_status(
+                        row_bg,
+                        lock_red_px=int(ln.get("lock_red_px") or 0),
+                        row_green_px=int(ln.get("row_green_px") or 0),
+                    )
+                    if visual_status is None:
+                        if _is_selected_beige_rgb(row_bg):
+                            file_skipped_selected.append(cleaned)
+                        continue
+                    observations.append((fname, cleaned, visual_status))
+                else:
+                    observations.append((fname, cleaned, detect_status_hint(raw_txt)))
                 rows_added += 1
 
         scanned_files.append(
@@ -553,6 +704,7 @@ def extract_eft_structured_observations(
                 "accepted": True,
                 "reason": reason,
                 "rows_analyzed": rows_added,
+                "skipped_selected": file_skipped_selected,
             }
         )
 
@@ -898,6 +1050,11 @@ def compare_ocr_with_current_progress(
     for q in report.get("detected_completed") or []:
         _check(q, "Completada", "Completada (captura)", "Completada")
     for q in report.get("detected_active") or []:
+        qid = str(q.get("quest_id") or "")
+        # Never propose downgrading an already-completed quest back to Aceptada
+        # (prevents older screenshots sitting in the same folder from spamming false conflicts!)
+        if by_id.get(qid) == "Completada":
+            continue
         _check(q, "Activa", q.get("status_hint") or "Aceptada", "Aceptada")
     for q in report.get("detected_available") or []:
         qid = str(q.get("quest_id") or "")
@@ -927,6 +1084,18 @@ def compare_ocr_with_current_progress(
                     "tarkoide_status": curr,
                     "target_status": "Completada",
                     "kind": "conflict",
+                }
+            )
+        elif curr is None:
+            diffs.append(
+                {
+                    "quest_id": qid,
+                    "name": q.get("name", qid),
+                    "trader": q.get("trader", ""),
+                    "ocr_status": "Completada (inferida)",
+                    "tarkoide_status": "Sin registro",
+                    "target_status": "Completada",
+                    "kind": "missing_in_tarkoide",
                 }
             )
 
@@ -1065,6 +1234,15 @@ def scan_screenshots_to_quests(
     match_report["images_skipped"] = images_skipped
     match_report["images_failed"] = images_failed
     match_report["scanned_files"] = scanned_files
+    skipped_selected_rows: List[Dict[str, str]] = []
+    seen_sel: set = set()
+    for sf in scanned_files:
+        for txt in sf.get("skipped_selected") or []:
+            key = (sf["file"], txt)
+            if key not in seen_sel:
+                seen_sel.add(key)
+                skipped_selected_rows.append({"file": sf["file"], "text": txt})
+    match_report["skipped_selected_rows"] = skipped_selected_rows
     detected_account = extract_eft_account_profile(ocr_data)
     if detected_account:
         match_report["detected_account"] = detected_account
