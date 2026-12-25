@@ -1526,16 +1526,65 @@ class TestTarkoideAI(unittest.TestCase):
         self.assertEqual(rich[q_sk_cross]["traderLevel"], 1)
 
         c = TarkoideConsolidator(self.snapshot, rich_catalog=rich)
-        rt_spec = c.quest_unlock_route(q_spec, mode="PvpSeason")
+        rt_spec = c.quest_unlock_route(q_spec, mode="PvpSeason", player_level=15, player_prestige=0)
         self.assertEqual(rt_spec["trader_level"], 4)
         self.assertEqual(
             rt_spec["unlock_conditions"],
             ["Peacekeeper LL4", "Completar 3 misiones LL4 de Peacekeeper"],
         )
+        # Future quest with unmet Peacekeeper LL4 -> both conditions stay met=False (yellow)
+        self.assertEqual(
+            rt_spec["unlock_condition_items"],
+            [
+                {"label": "Peacekeeper LL4", "met": False},
+                {"label": "Completar 3 misiones LL4 de Peacekeeper", "met": False},
+            ],
+        )
 
-        rt_wj4 = c.quest_unlock_route(q_pk_2, mode="PvpSeason")
+        # Future quest Wet Job - Part 4 (prereq Wet Job - Part 3 is Futura, minPlayerLevel=19):
+        # At player_level=26, Nivel PMC >= 19 is ALREADY met=True (green), Peacekeeper LL3 is met=False (yellow),
+        # and prereq_total=1 / prereq_remaining=1 (excluding Wet Job - Part 4 itself!)
+        rt_wj4 = c.quest_unlock_route(q_pk_2, mode="PvpSeason", player_level=26, player_prestige=0)
         self.assertEqual(rt_wj4["trader_level"], 3)
         self.assertEqual(rt_wj4["unlock_conditions"], ["Peacekeeper LL3", "Nivel PMC ≥ 19"])
+        self.assertEqual(
+            rt_wj4["unlock_condition_items"],
+            [
+                {"label": "Peacekeeper LL3", "met": False},
+                {"label": "Nivel PMC ≥ 19", "met": True},
+            ],
+        )
+        self.assertEqual(rt_wj4["prereq_total"], 1)
+        self.assertEqual(rt_wj4["prereq_remaining"], 1)
+
+        # Active quest (q_act_a = "a"*24 in PvpSeason) with completed prereq (q_done_d = "d"*24):
+        # MUST mark ALL unlock conditions met=True (green) and prereq_remaining=0 / prereq_total=1!
+        q_act_a = "a" * 24
+        q_done_d = "d" * 24
+        rich[q_done_d] = {
+            "id": q_done_d,
+            "name": "Balancing - Part 1",
+            "trader": {"id": "ref", "name": "Ref"},
+            "traderLevel": 1,
+            "taskRequirements": [],
+        }
+        rich[q_act_a] = {
+            "id": q_act_a,
+            "name": "Arena Business [PVP ZONE]",
+            "trader": {"id": "ref", "name": "Ref"},
+            "traderLevel": 1,
+            "minPlayerLevel": 10,
+            "taskRequirements": [{"task_id": q_done_d, "status": ["complete"]}],
+        }
+        c2 = TarkoideConsolidator(self.snapshot, rich_catalog=rich)
+        rt_ab = c2.quest_unlock_route(q_act_a, mode="PvpSeason", player_level=5, player_prestige=0)
+        self.assertEqual(rt_ab["target_status"], "Activa")
+        self.assertEqual(rt_ab["prereq_total"], 1)
+        self.assertEqual(rt_ab["prereq_remaining"], 0)
+        self.assertEqual(
+            rt_ab["unlock_condition_items"],
+            [{"label": "Nivel PMC ≥ 10", "met": True}],
+        )
 
         # Armor & plates, helmets, injectors & weapons goals match cleanly
         rich[q_spec]["offerUnlocks"] = [

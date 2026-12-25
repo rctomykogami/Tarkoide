@@ -1680,6 +1680,8 @@ class TarkoideConsolidator:
         self,
         quest_id: str,
         mode: str = "Regular",
+        player_level: Optional[int] = None,
+        player_prestige: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Compute prerequisite chain AND downstream unlocks/rewards for a target quest."""
         from collections import deque
@@ -1695,6 +1697,19 @@ class TarkoideConsolidator:
             for q in self._quests
             if q.mode.lower() == mode.lower()
         }
+
+        if player_level is None or player_prestige is None:
+            try:
+                cfg_acc = load_config()
+                if player_level is None:
+                    player_level = int(cfg_acc.account_level or 0)
+                if player_prestige is None:
+                    player_prestige = int(cfg_acc.account_prestige or 0)
+            except Exception:  # noqa: BLE001
+                player_level = int(player_level or 0)
+                player_prestige = int(player_prestige or 0)
+        eff_level = int(player_level or 0)
+        eff_prestige = int(player_prestige or 0)
 
         # 1. Backward prerequisites (topological order from earliest prereq to target)
         visited: set = set()
@@ -1719,12 +1734,15 @@ class TarkoideConsolidator:
 
         steps: List[Dict[str, Any]] = []
         remaining = 0
+        prereq_remaining = 0
         for tid in ordered_ids:
             t = cat_source.get(tid) or {}
             st = status_by_id.get(tid, "Futura")
             is_target = tid == quest_id
             if st != "Completada":
                 remaining += 1
+                if not is_target:
+                    prereq_remaining += 1
             steps.append(
                 {
                     "quest_id": tid,
@@ -1807,27 +1825,89 @@ class TarkoideConsolidator:
                 if tag not in direct_rewards:
                     direct_rewards.append(tag)
 
-        # Build explicit unlock conditions (trader LL, min PMC level, LLx quest counter, dialogue, prestige)
+        # Build explicit unlock conditions + evaluate whether each requirement is already met!
+        target_status = status_by_id.get(quest_id, "Futura")
+        target_already_unlocked = target_status in ("Activa", "Completada", "Fallida")
+
+        max_unlocked_ll: Dict[str, int] = defaultdict(lambda: 1)
+        completed_by_trader_ll: Dict[Tuple[str, int], int] = defaultdict(int)
+        for tid, t in cat_source.items():
+            st_t = status_by_id.get(tid)
+            if st_t not in ("Activa", "Completada", "Fallida"):
+                continue
+            tr_nm = str((t.get("trader") or {}).get("name") or "").strip().lower()
+            tr_lv = int(t.get("traderLevel") or 1)
+            if tr_nm:
+                if tr_lv > max_unlocked_ll[tr_nm]:
+                    max_unlocked_ll[tr_nm] = tr_lv
+                if st_t == "Completada":
+                    for lv in range(1, tr_lv + 1):
+                        completed_by_trader_ll[(tr_nm, lv)] += 1
+
+        ll_count_re = re.compile(
+            r"^Completar\s+(\d+)\s+misi[oó]n(?:es)?\s+LL(\d+)\s+de\s+(.+)$",
+            re.IGNORECASE,
+        )
+        prestige_re = re.compile(r"^Prestigio\s+(\d+)$", re.IGNORECASE)
+
         unlock_conditions: List[str] = []
+        unlock_condition_items: List[Dict[str, Any]] = []
         tr_name_t = str((target.get("trader") or {}).get("name") or "")
         tr_ll_t = int(target.get("traderLevel") or 1)
         if tr_ll_t > 1 and tr_name_t:
-            unlock_conditions.append(f"{tr_name_t} LL{tr_ll_t}")
+            lbl = f"{tr_name_t} LL{tr_ll_t}"
+            unlock_conditions.append(lbl)
+            unlock_condition_items.append(
+                {
+                    "label": lbl,
+                    "met": bool(
+                        target_already_unlocked
+                        or max_unlocked_ll.get(tr_name_t.strip().lower(), 1) >= tr_ll_t
+                    ),
+                }
+            )
         min_pl = target.get("minPlayerLevel")
         if min_pl and int(min_pl) > 0:
-            unlock_conditions.append(f"Nivel PMC ≥ {int(min_pl)}")
+            lbl = f"Nivel PMC ≥ {int(min_pl)}"
+            unlock_conditions.append(lbl)
+            unlock_condition_items.append(
+                {
+                    "label": lbl,
+                    "met": bool(target_already_unlocked or eff_level >= int(min_pl)),
+                }
+            )
         for ex in target.get("extraRequirements") or []:
-            if ex and ex not in unlock_conditions:
-                unlock_conditions.append(str(ex))
+            ex_s = str(ex).strip()
+            if not ex_s or ex_s in unlock_conditions:
+                continue
+            unlock_conditions.append(ex_s)
+            is_met = target_already_unlocked
+            if not is_met:
+                m_ll = ll_count_re.match(ex_s)
+                if m_ll:
+                    req_cnt = int(m_ll.group(1))
+                    req_ll = int(m_ll.group(2))
+                    req_tr = m_ll.group(3).strip().lower()
+                    is_met = completed_by_trader_ll.get((req_tr, req_ll), 0) >= req_cnt
+                else:
+                    m_pr = prestige_re.match(ex_s)
+                    if m_pr:
+                        is_met = eff_prestige >= int(m_pr.group(1))
+            unlock_condition_items.append({"label": ex_s, "met": bool(is_met)})
 
+        prereq_total = max(0, len(steps) - 1)
         return {
             "mode": mode,
             "target_quest_id": quest_id,
             "target_name": str(target.get("name") or quest_id),
+            "target_status": target_status,
             "trader_level": tr_ll_t,
             "min_level": min_pl,
             "unlock_conditions": unlock_conditions,
-            "has_prereqs": len(steps) > 1,
+            "unlock_condition_items": unlock_condition_items,
+            "has_prereqs": prereq_total > 0,
+            "prereq_total": prereq_total,
+            "prereq_remaining": prereq_remaining,
             "total_steps": len(steps),
             "remaining_steps": remaining,
             "steps": steps,

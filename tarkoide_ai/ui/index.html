@@ -1399,13 +1399,19 @@
             const steps = rt.steps || [];
             const down = rt.downstream_steps || [];
             const rewards = rt.direct_rewards || [];
-            const conds = rt.unlock_conditions || [];
+            const condItems = Array.isArray(rt.unlock_condition_items) && rt.unlock_condition_items.length
+              ? rt.unlock_condition_items
+              : (rt.unlock_conditions || []).map(c => ({ label: c, met: false }));
+            const prereqTotal = typeof rt.prereq_total === 'number' ? rt.prereq_total : Math.max(0, steps.length - 1);
+            const prereqRemaining = typeof rt.prereq_remaining === 'number'
+              ? rt.prereq_remaining
+              : steps.filter(s => !s.is_target && s.status !== 'Completada').length;
 
-            const condsHtml = conds.length
+            const condsHtml = condItems.length
               ? `<div style="margin-bottom:8px;">
                   <div style="font-size:12px; margin-bottom:5px;"><b>Requisitos para desbloquear ${esc(rt.target_name)}:</b></div>
                   <div style="display:flex; flex-wrap:wrap; gap:6px;">
-                    ${conds.map(c => `<span class="tag kappa" style="padding:3px 8px;">${esc(c)}</span>`).join('')}
+                    ${condItems.map(ci => `<span class="tag ${ci.met ? 'ok' : 'kappa'}" style="padding:3px 8px;">${ci.met ? '✓ ' : ''}${esc(ci.label)}</span>`).join('')}
                   </div>
                 </div>`
               : '';
@@ -1414,8 +1420,8 @@
               ? `<div style="margin-bottom:8px;">
                   <div style="font-size:12px; margin-bottom:5px;">
                     <b>Ruta de misiones previas:</b>
-                    <span class="tag ${rt.remaining_steps === 0 ? 'ok' : 'kappa'}" style="margin-left:6px;">
-                      ${rt.remaining_steps === 0 ? '¡Ya completada!' : ('Te faltan ' + rt.remaining_steps + ' de ' + rt.total_steps + ' misiones')}
+                    <span class="tag ${prereqRemaining === 0 ? 'ok' : 'kappa'}" style="margin-left:6px;">
+                      ${prereqRemaining === 0 ? ('✓ Te faltan 0/' + prereqTotal) : ('Te faltan ' + prereqRemaining + '/' + prereqTotal)}
                     </span>
                   </div>
                   <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
@@ -1427,7 +1433,7 @@
                     }).join('')}
                   </div>
                 </div>`
-              : (!conds.length
+              : (!condItems.length
                   ? `<div style="font-size:12px; color:var(--muted); margin-bottom:8px;">
                       <b>${esc(rt.target_name)}</b> no requiere misiones previas específicas.
                     </div>`
