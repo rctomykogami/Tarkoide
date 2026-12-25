@@ -2,9 +2,9 @@
 
 **Asistente autónomo, portable y agnóstico de IA para Escape from Tarkov.**
 
-> **Versión actual:** `v1.0.0-beta.2.3` *(pruebas multi-PC; lanzamiento público estable: `v1.0.0`)*
+> **Versión actual:** `v1.0.0-beta.2.4` *(pruebas multi-PC; lanzamiento público estable: `v1.0.0`)*
 
-TARKOIDE lee los logs públicos de *Escape from Tarkov* en modo **estrictamente solo lectura**, consolida tu progreso real (`Regular` y `PvpSeason`), sincroniza tu historial en **tu propia planilla de Google Sheets** y expone tu estado real a **cualquier inteligencia artificial** (ChatGPT, Claude, Gemini, DeepSeek, Antigravity, Cursor o LLMs locales).
+TARKOIDE lee los logs públicos de *Escape from Tarkov* en modo **estrictamente solo lectura**, consolida tu progreso real (`Regular` y `PvpSeason`) **100 % en Modo Local autónomo** (sin cuentas obligatorias) —con integración opcional con **TarkovTracker** o **Google Sheets / Drive**— y expone tu estado real a **cualquier inteligencia artificial** (Gemini, ChatGPT, Claude, DeepSeek, Antigravity, Cursor, VS Code, Windsurf o LM Studio).
 
 ---
 
@@ -15,12 +15,12 @@ TARKOIDE lee los logs públicos de *Escape from Tarkov* en modo **estrictamente 
 - **Protección Multi-PC y PC compartida (fail-closed):** agrupa sesiones por huella anonimizada de cuenta EFT para **nunca mezclar misiones** si usás una computadora con logs de otra cuenta de Steam/BSG.
 - **Escáner OCR visual 100 % offline (`Windows.Media.Ocr`):** analizá 1 captura o una carpeta de *Traders → Tasks* para detectar misiones aceptadas, completadas, disponibles o bloqueadas (incluyendo inferencia de prerequisitos) sin gastar créditos de IA.
 - **Planificación inteligente en la app:**
-  - **Plan de Raids:** agrupa tus misiones activas por mapa.
-  - **Misiones y rutas de desbloqueo:** ordenable por misión, comerciante (`LL1–LL4` reales de EFT 1.0), mapa y cadena, con filtros de objetivo (**Kappa**, **Contenedores**, **Municiones T4+**, **Armaduras y placas T4+**, **Cascos y visores**, **Inyectores**, **Armas**, **Equipo y crafts**) y panel **`Ver ruta`** con requisitos exactos.
-  - **Ítems FIR:** objetos *Found in Raid* a conservar en stash separados de objetivos multi-opción.
+  - **Checklist Pre-Raid:** agrupa tus misiones activas por mapa con llaves (verificadas contra la Wiki oficial de EFT), marcadores, bengalas, ítems a plantar, arrastre automático en **Transit** y tildes interactivos.
+  - **Misiones y rutas de desbloqueo:** ordenable por misión, comerciante (`LL1–LL4` reales de EFT 1.0), mapa y cadena, con filtros de objetivo (**Kappa**, **Contenedores**, **Municiones T4+**, **Armaduras y placas T4+**, **Cascos y visores**, **Inyectores**, **Armas**, **Equipo y crafts**), ajuste manual en 1 clic y panel **`Ver ruta`** con requisitos exactos.
+  - **Ítems FIR:** objetos *Found in Raid* a conservar en stash con cantidades exactas, tachado automático de completadas y misiones clickeables.
 - **Compatible con cualquier IA:**
-  - Servidor **MCP** estándar (`stdio` y Streamable HTTP `/mcp`) con conexión en 1 clic para Antigravity, Claude Desktop y Cursor.
-  - **REST API local + OpenAPI 3.1** (`127.0.0.1:8742`) y exporte universal Markdown/CSV para ChatGPT, Claude, Gemini y DeepSeek.
+  - Servidor **MCP** estándar (`stdio` y Streamable HTTP `/mcp`) con conexión en 1 clic para Antigravity, Claude Desktop, Cursor, VS Code, Windsurf y LM Studio.
+  - **REST API local + OpenAPI 3.1** (`127.0.0.1:8742`) y botones directos para copiar progreso y abrir **Gemini, ChatGPT, Claude o DeepSeek**.
 - **Integración opcional con TarkovTracker (`api.tarkovtracker.org` v2.5):** sincronización opcional en doble sentido (lectura de nivel/prestigio/misiones y envío automático al completar misiones en Tarkov).
 
 ---
@@ -28,10 +28,10 @@ TARKOIDE lee los logs públicos de *Escape from Tarkov* en modo **estrictamente 
 ## Instalación rápida (Windows 10/11)
 
 ### Opción 1 — Paquete Portable (sin instalar Python)
-1. Descargá `Tarkoide-v1.0.0-beta.2.3-win64-portable.zip` desde **GitHub Releases**.
-2. Descomprimí la carpeta donde prefieras (ej. `C:\Tarkoide`) y ejecutá **`Tarkoide.exe`**.
-3. Abrí **Conectar IA & Google** y completá los 3 pasos (iniciar sesión con Google → vincular/crear planilla → sincronizar).
-4. *(Opcional — Modo Portable/USB)*: creá un archivo vacío llamado `portable.flag` junto a `Tarkoide.exe` para que toda la configuración y caché se guarde dentro de `TarkoideData\` en la misma carpeta.
+1. Descargá `Tarkoide-v1.0.0-beta.2.4-win64-portable.zip` desde **GitHub Releases**.
+2. Descomprimí la carpeta donde prefieras (ej. `C:\Tarkoide`) y ejecutá **`Tarkoide.exe`** (arranca directo en **Modo Local autónomo**, sin cuentas obligatorias).
+3. *(Opcional)*: en **Vincular Apps** podés conectar **TarkovTracker**, o en **Conectar IA & Google** vincular tu propia planilla de Google Sheets y tus IAs.
+4. *(Opcional — Modo Portable/USB)*: creá un archivo vacío llamado `portable.flag` junto a `Tarkoide.exe` para que toda la base local, configuración y caché se guarden dentro de `TarkoideData\` en la misma carpeta.
 
 ### Opción 2 — Desde código fuente (desarrollo)
 Requisitos: **Windows 10/11** y **Python 3.11+** (sin dependencias externas para correr la app y el gateway; `pystray`, `pillow` y `pyinstaller` solo para compilar el `.exe`).

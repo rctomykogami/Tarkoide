@@ -29,7 +29,7 @@ Push-Location $root
 try {
     # 0. Read canonical version from tarkoide_ai/__init__.py
     $appVersion = (& $venvPy -c "import tarkoide_ai; print(tarkoide_ai.__version__)").Trim()
-    if (-not $appVersion) { $appVersion = "1.0.0-beta.2.3" }
+    if (-not $appVersion) { $appVersion = "1.0.0-beta.2.4" }
 
     # 1. Use official tactical .ico from tarkoide_ai\assets\tarkoide.ico (fallback to Pillow)
     $officialIco = Join-Path $root 'tarkoide_ai\assets\tarkoide.ico'
@@ -90,6 +90,7 @@ exe_mcp = EXE(
     [],
     exclude_binaries=True,
     name="Tarkoide-MCP",
+    contents_directory=".",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -120,7 +121,11 @@ coll = COLLECT(
     }
 
     $exeGui = Join-Path $distDir 'Tarkoide\Tarkoide.exe'
-    $exeMcp = Join-Path $distDir 'Tarkoide\Tarkoide-MCP.exe'
+    $exeMcpRaw = Join-Path $distDir 'Tarkoide\Tarkoide-MCP.exe'
+    $exeMcp = Join-Path $distDir 'Tarkoide\_internal\Tarkoide-MCP.exe'
+    if (Test-Path -LiteralPath $exeMcpRaw) {
+        Move-Item -LiteralPath $exeMcpRaw -Destination $exeMcp -Force
+    }
     if (-not (Test-Path -LiteralPath $exeGui) -or -not (Test-Path -LiteralPath $exeMcp)) {
         throw "Faltan ejecutables compilados en dist\Tarkoide."
     }
@@ -144,16 +149,17 @@ TARKOIDE v$appVersion — Paquete Portable para Windows
 =====================================================
 
 1. Descomprimí toda esta carpeta donde prefieras (ej: C:\Tarkoide).
-2. Hacé doble clic en Tarkoide.exe (no requiere instalar Python).
-3. En la pestaña "Conectar IA & Google":
-   - Paso 1: Iniciá sesión con tu cuenta de Google en 1 clic.
-   - Paso 2: Vinculá o creá tu planilla Tarkoide.
-   - Paso 3: Sincronizá (trae tu progreso existente y tu cuenta PMC).
+2. Hacé doble clic en Tarkoide.exe (no requiere instalar Python ni iniciar sesión).
+3. TARKOIDE arranca directo en Modo Local autónomo leyendo tus logs de Escape from Tarkov.
+   - Opcional · TarkovTracker: vinculalo en la pestaña "Vincular Apps".
+   - Opcional · Google Sheets / Drive: vinculalo en "Conectar IA & Google".
+   - Opcional · Conectar con tu IA (Gemini, ChatGPT, Claude, DeepSeek, Cursor, VS Code, etc.):
+     en la pestaña "Conectar IA & Google".
 
 Modo Portable (opcional):
 - Si creás un archivo vacío llamado "portable.flag" junto a Tarkoide.exe,
-  TARKOIDE guardará su configuración y caché dentro de "TarkoideData\" en
-  esta misma carpeta (ideal para pendrive o carpeta portable).
+  TARKOIDE guardará su base local, configuración y caché dentro de "TarkoideData\"
+  en esta misma carpeta (ideal para pendrive o carpeta portable).
 
 Protección Multi-PC:
 - Si esta PC tiene logs de otra cuenta de Escape from Tarkov, TARKOIDE los

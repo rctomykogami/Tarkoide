@@ -2,6 +2,22 @@
 
 Todas las novedades relevantes de **TARKOIDE** siguen [Semantic Versioning](https://semver.org/).
 
+## [v1.0.0-beta.2.4] — 2026-12-25
+
+Selectores nativos Windows 10/11 reescritos in-process, Escáner OCR blindado para recortes y colores reales de Tarkov, carpeta portable más limpia y mejor manejo de sesiones OAuth vencidas.
+
+### Corregido
+- **Botones *Elegir captura* y *Elegir carpeta* en `Tarkoide.exe`:** reemplazado el helper oculto de PowerShell (`SW_HIDE`) por diálogos COM nativos `IFileOpenDialog` de Windows 10/11 con ventana dueña transparente `WS_EX_TOPMOST`. Ahora abren al instante siempre por encima de TARKOIDE (tanto archivo como carpeta real de Windows), sin consola y con bloqueo anti doble-clic.
+- **Escáner OCR en recortes verticales y colores de estado:**
+  - Reconoce automáticamente recortes verticales de `Traders → Tasks` por firma visual de colores EFT (incluso sin encabezado) y respeta los colores RGB en todos los modos.
+  - Une fragmentos horizontales divididos por guion (`The Survivalist Path - Wounded Beast`, `Cold Blooded`, `The Tarkov Shooter - Part 3`, `The Huntsman Path - Justice / Big Game / Controller`), limpia prefijos de íconos múltiples y descarta versiones del juego (`1.3.5...`).
+  - Las filas seleccionadas en **beige** dentro de un recorte sin panel derecho ya nunca se marcan erróneamente como `Aceptada`: se omiten con un aviso claro en pantalla y se infieren automáticamente como `Completada (inferida)` cuando hay misiones posteriores desbloqueadas.
+  - Protección contra capturas viejas en la misma carpeta: nunca propone degradar a `Aceptada` una misión que ya figura `Completada` en TARKOIDE.
+- **Sesión de Google OAuth vencida (`invalid_grant`):** limpia automáticamente el token expirado y muestra un aviso claro en español para reconectar en 1 clic.
+
+### Mejorado
+- **Carpeta portable más limpia:** `Tarkoide-MCP.exe` (el puente técnico para IAs por `stdio`) ahora vive dentro de `_internal\`, dejando solo **`Tarkoide.exe`** visible en la raíz del paquete portable. Los conectores MCP en 1 clic lo detectan automáticamente.
+
 ## [v1.0.0-beta.2.3] — 2026-12-18
 
 Auditoría completa contra las **498 páginas de la Wiki oficial de Escape from Tarkov**, arrastre automático en misiones con **Transit**, bengalas, tildes Pre-Raid, ajuste manual de misiones, detector de actualizaciones y accesos directos a cualquier IA.

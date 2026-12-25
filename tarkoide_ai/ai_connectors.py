@@ -86,12 +86,17 @@ def build_tarkoide_mcp_entry(repo_root: Optional[Path] = None) -> Dict[str, Any]
     """Return the cleanest MCP stdio config entry for the current installation."""
     if getattr(sys, "frozen", False):
         exe_dir = Path(sys.executable).resolve().parent
-        mcp_exe = exe_dir / "Tarkoide-MCP.exe"
-        if mcp_exe.is_file():
-            return {
-                "command": str(mcp_exe),
-                "args": ["--mcp"],
-            }
+        if exe_dir.name == "_internal":
+            exe_dir = exe_dir.parent
+        for mcp_exe in (
+            exe_dir / "_internal" / "Tarkoide-MCP.exe",
+            exe_dir / "Tarkoide-MCP.exe",
+        ):
+            if mcp_exe.is_file():
+                return {
+                    "command": str(mcp_exe),
+                    "args": ["--mcp"],
+                }
 
     root = repo_root or Path(__file__).resolve().parent.parent
     venv_py = root / ".venv_build" / "Scripts" / "python.exe"

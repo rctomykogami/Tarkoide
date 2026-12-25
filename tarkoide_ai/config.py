@@ -12,7 +12,10 @@ from typing import Dict, List, Optional
 
 def _portable_anchor_dir() -> Path:
     if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent
+        exe_dir = Path(sys.executable).resolve().parent
+        if exe_dir.name == "_internal":
+            return exe_dir.parent
+        return exe_dir
     return Path(__file__).resolve().parent.parent
 
 

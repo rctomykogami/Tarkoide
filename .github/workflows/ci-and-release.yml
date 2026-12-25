@@ -76,7 +76,7 @@ jobs:
       - name: Smoke-test compiled Tarkoide-MCP.exe
         shell: pwsh
         run: |
-          $out = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}' | & ".\dist\Tarkoide\Tarkoide-MCP.exe" --mcp
+          $out = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}' | & ".\dist\Tarkoide\_internal\Tarkoide-MCP.exe" --mcp
           Write-Host $out
           if ($LASTEXITCODE -ne 0 -or $out -notmatch '"tarkoide-mcp"') {
             throw "Compiled MCP smoke test failed"
