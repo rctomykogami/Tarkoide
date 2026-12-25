@@ -2,7 +2,7 @@
 
 **Asistente autónomo, portable y agnóstico de IA para Escape from Tarkov.**
 
-> **Versión actual:** `v1.0.0-beta.2.4` *(pruebas multi-PC; lanzamiento público estable: `v1.0.0`)*
+> **Versión actual:** `v1.0.0-beta.2.5` *(pruebas multi-PC; lanzamiento público estable: `v1.0.0`)*
 
 TARKOIDE lee los logs públicos de *Escape from Tarkov* en modo **estrictamente solo lectura**, consolida tu progreso real (`Regular` y `PvpSeason`) **100 % en Modo Local autónomo** (sin cuentas obligatorias) —con integración opcional con **TarkovTracker** o **Google Sheets / Drive**— y expone tu estado real a **cualquier inteligencia artificial** (Gemini, ChatGPT, Claude, DeepSeek, Antigravity, Cursor, VS Code, Windsurf o LM Studio).
 
@@ -28,10 +28,12 @@ TARKOIDE lee los logs públicos de *Escape from Tarkov* en modo **estrictamente 
 ## Instalación rápida (Windows 10/11)
 
 ### Opción 1 — Paquete Portable (sin instalar Python)
-1. Descargá `Tarkoide-v1.0.0-beta.2.4-win64-portable.zip` desde **GitHub Releases**.
+1. Descargá `Tarkoide-v1.0.0-beta.2.5-win64-portable.zip` desde **GitHub Releases**.
 2. Descomprimí la carpeta donde prefieras (ej. `C:\Tarkoide`) y ejecutá **`Tarkoide.exe`** (arranca directo en **Modo Local autónomo**, sin cuentas obligatorias).
-3. *(Opcional)*: en **Vincular Apps** podés conectar **TarkovTracker**, o en **Conectar IA & Google** vincular tu propia planilla de Google Sheets y tus IAs.
+3. *(Opcional)*: en **Vincular Apps** podés conectar **TarkovTracker** o gestionar ciclos de **Wipe / Prestigio**, y en **Conectar IA & Google** vincular tu propia planilla de Google Sheets y tus IAs.
 4. *(Opcional — Modo Portable/USB)*: creá un archivo vacío llamado `portable.flag` junto a `Tarkoide.exe` para que toda la base local, configuración y caché se guarden dentro de `TarkoideData\` en la misma carpeta.
+
+> **Nota sobre Windows SmartScreen:** como TARKOIDE es software libre independiente (GPLv3) sin certificado comercial pago de firma digital, la primera vez que ejecutes `Tarkoide.exe` Windows puede mostrar *"Windows protegió su PC"*. Podés verificar la integridad del ZIP con `SHA256SUMS.txt` (compilado públicamente en GitHub Actions desde este código fuente) y hacer clic en **Más información → Ejecutar de todas formas**.
 
 ### Opción 2 — Desde código fuente (desarrollo)
 Requisitos: **Windows 10/11** y **Python 3.11+** (sin dependencias externas para correr la app y el gateway; `pystray`, `pillow` y `pyinstaller` solo para compilar el `.exe`).
