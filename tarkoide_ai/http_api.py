@@ -16,8 +16,10 @@ from __future__ import annotations
 import csv
 import io
 import json
+import os
 import subprocess
 import sys
+import webbrowser
 from dataclasses import asdict
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -75,7 +77,9 @@ from .multi_pc import (
 )
 from .ocr_scanner import compare_ocr_with_current_progress, scan_screenshots_to_quests
 from .store import (
+    fetch_tarkov_dev_catalog,
     find_sync_folder,
+    get_catalog_cache_status,
     load_cloud_cache_snapshot,
     load_latest_snapshot,
     load_rich_catalog_cached_only,
@@ -759,6 +763,51 @@ def create_http_server(
                     self._send_json(HTTPStatus.OK, check_latest_github_release())
                     return
 
+                if path == "/api/catalog/status":
+                    self._send_json(HTTPStatus.OK, get_catalog_cache_status(cache_dir=cache_dir))
+                    return
+
+                if path == "/api/live-state":
+                    cfg_ls = load_config()
+                    snap_ls = None
+                    try:
+                        if cfg_ls.sync_backend == "local":
+                            snap_ls = load_local_db_snapshot(create_empty_fallback=True)
+                        elif cfg_ls.sync_backend == "google_oauth":
+                            snap_ls = load_cloud_cache_snapshot(cloud_cache_file_path())
+                        if snap_ls is None:
+                            snap_ls = load_local_db_snapshot(create_empty_fallback=True)
+                    except Exception:  # noqa: BLE001
+                        snap_ls = None
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {
+                            "storage_mode": cfg_ls.sync_backend,
+                            "source_type": snap_ls.source_type if snap_ls else "none",
+                            "snapshot_sha256": snap_ls.snapshot_sha256 if snap_ls else "",
+                            "total_events": int(snap_ls.total_events) if snap_ls else 0,
+                        },
+                    )
+                    return
+
+                if path == "/api/app/log":
+                    log_file = default_app_data_dir() / "tarkoide.log"
+                    lines_out = []
+                    if log_file.is_file():
+                        try:
+                            lines_out = log_file.read_text(encoding="utf-8", errors="replace").splitlines()[-200:]
+                        except OSError:
+                            lines_out = []
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {
+                            "path": str(log_file),
+                            "exists": log_file.is_file(),
+                            "lines": lines_out,
+                        },
+                    )
+                    return
+
                 if path == "/api/startup":
                     from .desktop_app import is_windows_startup_enabled
 
@@ -1129,8 +1178,66 @@ def create_http_server(
                             setattr(cfg, field_name, req_obj[field_name].strip())
                     if "auto_publish_sync" in req_obj:
                         cfg.auto_publish_sync = bool(req_obj["auto_publish_sync"])
+                    if "minimize_to_tray" in req_obj:
+                        cfg.minimize_to_tray = bool(req_obj["minimize_to_tray"])
                     save_config(cfg)
                     self._send_json(HTTPStatus.OK, asdict(cfg))
+                    return
+
+                if path == "/api/catalog/refresh":
+                    reg_tasks = fetch_tarkov_dev_catalog(
+                        game_mode="regular", cache_dir=cache_dir, refresh=True
+                    )
+                    szn_tasks = fetch_tarkov_dev_catalog(
+                        game_mode="pvp-season", cache_dir=cache_dir, refresh=True
+                    )
+                    st_cat = get_catalog_cache_status(cache_dir=cache_dir)
+                    st_cat["refreshed"] = True
+                    st_cat["regular_count"] = len(reg_tasks)
+                    st_cat["pvp_season_count"] = len(szn_tasks)
+                    self._send_json(HTTPStatus.OK, st_cat)
+                    return
+
+                if path == "/api/app/open-url":
+                    raw_url = str(req_obj.get("url") or "").strip()
+                    parsed_u = urlparse(raw_url)
+                    if (
+                        parsed_u.scheme not in ("http", "https")
+                        or not parsed_u.netloc
+                        or any(ch in raw_url for ch in ("\r", "\n", "\x00"))
+                    ):
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {"error": "URL externa invalida (solo se permiten enlaces http/https)."},
+                        )
+                        return
+                    if os.name == "nt":
+                        os.startfile(raw_url)  # type: ignore[attr-defined]
+                    else:
+                        webbrowser.open(raw_url)
+                    self._send_json(HTTPStatus.OK, {"opened": True, "url": raw_url})
+                    return
+
+                if path == "/api/app/open-data-dir":
+                    app_d = default_app_data_dir()
+                    app_d.mkdir(parents=True, exist_ok=True)
+                    if os.name == "nt":
+                        os.startfile(str(app_d))  # type: ignore[attr-defined]
+                    self._send_json(HTTPStatus.OK, {"opened": True, "path": str(app_d)})
+                    return
+
+                if path == "/api/app/open-log":
+                    app_d = default_app_data_dir()
+                    app_d.mkdir(parents=True, exist_ok=True)
+                    log_f = app_d / "tarkoide.log"
+                    if not log_f.is_file():
+                        log_f.write_text(
+                            f"# TARKOIDE v{__version__} — Log de diagnostico\n",
+                            encoding="utf-8",
+                        )
+                    if os.name == "nt":
+                        os.startfile(str(log_f))  # type: ignore[attr-defined]
+                    self._send_json(HTTPStatus.OK, {"opened": True, "path": str(log_f)})
                     return
 
                 if path == "/api/updates/check":
@@ -1698,9 +1805,10 @@ def create_http_server(
                         cand_shots = Path.home() / "Pictures" / "Screenshots"
                         initial_dir = cand_shots if cand_shots.is_dir() else (Path.home() / "Pictures")
 
+                    custom_title = str(req_obj.get("title") or "").strip()
                     if mode_pick == "file":
                         picked = pick_file_dialog(
-                            title="Elegi una captura de Tasks de Escape from Tarkov",
+                            title=custom_title or "Elegi una captura de Tasks de Escape from Tarkov",
                             initial_dir=initial_dir,
                             filetypes=[
                                 ("Capturas (*.png, *.jpg)", "*.png *.jpg *.jpeg"),
@@ -1709,7 +1817,7 @@ def create_http_server(
                         )
                     else:
                         picked = pick_folder_dialog(
-                            title="Elegi la carpeta con capturas de Escape from Tarkov",
+                            title=custom_title or "Elegi la carpeta con capturas de Escape from Tarkov",
                             initial_dir=initial_dir,
                         )
 

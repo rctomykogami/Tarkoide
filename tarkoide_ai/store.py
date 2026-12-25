@@ -942,3 +942,41 @@ def load_rich_catalog_cached_only(
         except (OSError, json.JSONDecodeError):
             pass
     return {}
+
+
+def get_catalog_cache_status(cache_dir: Optional[Path] = None) -> Dict[str, Any]:
+    """Read local catalog cache metadata (task counts & last fetch timestamp) without network."""
+    cdir = cache_dir or default_cache_dir()
+    modes: Dict[str, Dict[str, Any]] = {}
+    latest_ts = ""
+    for gm in ("regular", "pvp-season"):
+        cache_file = cdir / f"tarkovdev_tasks_{gm}.json"
+        info: Dict[str, Any] = {
+            "exists": False,
+            "count": 0,
+            "fetched_at": None,
+            "schema_version": None,
+        }
+        if cache_file.is_file():
+            try:
+                doc = json.loads(cache_file.read_text(encoding="utf-8"))
+                if isinstance(doc, dict):
+                    tasks = doc.get("tasks")
+                    fetched = str(doc.get("fetchedAt") or "")
+                    info = {
+                        "exists": True,
+                        "count": len(tasks) if isinstance(tasks, dict) else int(doc.get("count") or 0),
+                        "fetched_at": fetched or None,
+                        "schema_version": doc.get("schemaVersion"),
+                    }
+                    if fetched and fetched > latest_ts:
+                        latest_ts = fetched
+            except (OSError, json.JSONDecodeError):
+                pass
+        modes[gm] = info
+    return {
+        "cache_dir": str(cdir),
+        "schema_version": CATALOG_SCHEMA_VERSION,
+        "latest_fetched_at": latest_ts or None,
+        "modes": modes,
+    }

@@ -24,6 +24,10 @@ from tarkoide_ai.config import (
     save_config,
 )
 from tarkoide_ai.consolidator import TarkoideConsolidator
+from tarkoide_ai.desktop_app import (
+    _bind_http_server_with_fallback,
+    setup_diagnostic_logging,
+)
 from tarkoide_ai.google_cloud import (
     CANONICAL_SHEETS,
     GoogleAuthError,
@@ -73,6 +77,7 @@ from tarkoide_ai.store import (
     EFT_GLOBAL_VAR_LL,
     IntegrityError,
     enrich_objective_description,
+    get_catalog_cache_status,
     load_cloud_cache_snapshot,
     load_latest_snapshot,
     load_name_catalogs,
@@ -2593,6 +2598,173 @@ class TestTarkoideAI(unittest.TestCase):
                     )
             self.assertIn("vencio o fue revocada", str(ctx.exception))
             self.assertIsNone(load_saved_tokens(app_dir=adir))
+
+    def test_v1_desktop_basics_route_objectives_open_url_guard_port_fallback_and_ui(
+        self,
+    ) -> None:
+        import os
+        import socket
+        from unittest.mock import patch
+
+        # 1. quest_unlock_route() includes formatted objectives of the target quest itself
+        q_target = "a" * 24
+        rich = {
+            q_target: {
+                "id": q_target,
+                "name": "Special Comms",
+                "trader": {"name": "Prapor"},
+                "traderLevel": 2,
+                "map": {"name": "Woods"},
+                "wikiLink": "https://escapefromtarkov.fandom.com/wiki/Special_Comms",
+                "taskRequirements": [],
+                "objectives": [
+                    {
+                        "type": "plantItem",
+                        "description": "Stash a Military cable on Woods",
+                        "optional": False,
+                        "count": 1,
+                        "foundInRaid": False,
+                        "maps": [{"name": "Woods"}],
+                        "items": [{"name": "Military cable"}],
+                        "requiredKeys": [[{"name": "ZB-014 key"}]],
+                    },
+                    {
+                        "type": "useItem",
+                        "description": "Launch a yellow signal flare on Lighthouse",
+                        "optional": True,
+                        "count": 1,
+                        "maps": [{"name": "Lighthouse"}],
+                        "items": [],
+                    },
+                ],
+            }
+        }
+        c = TarkoideConsolidator(self.snapshot, rich_catalog=rich)
+        rt = c.quest_unlock_route(q_target, mode="PvpSeason")
+        self.assertEqual(len(rt["objectives"]), 2)
+        self.assertEqual(rt["objectives"][0]["plant_items"], ["Military cable"])
+        self.assertEqual(rt["objectives"][0]["keys"], ["ZB-014 key"])
+        self.assertEqual(rt["objectives"][0]["maps"], ["Woods"])
+        self.assertTrue(rt["objectives"][1]["optional"])
+        self.assertIn("Yellow", rt["objectives"][1]["flare"])
+
+        # 2. Port fallback when preferred port is already occupied + rotating log setup
+        with tempfile.TemporaryDirectory() as td:
+            adir = Path(td) / "app"
+            cdir = Path(td) / "cache"
+            adir.mkdir()
+            cdir.mkdir()
+            (cdir / "tarkovdev_tasks_regular.json").write_text(
+                json.dumps({"schemaVersion": CATALOG_SCHEMA_VERSION, "fetchedAt": "2026-12-25T10:00:00Z", "tasks": {q_target: rich[q_target]}}),
+                encoding="utf-8",
+            )
+            cat_st = get_catalog_cache_status(cache_dir=cdir)
+            self.assertEqual(cat_st["modes"]["regular"]["count"], 1)
+            self.assertEqual(cat_st["latest_fetched_at"], "2026-12-25T10:00:00Z")
+
+            log_p = setup_diagnostic_logging(app_dir=adir)
+            self.assertEqual(log_p, adir / "tarkoide.log")
+
+            blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            blocker.bind(("127.0.0.1", 0))
+            blocker.listen(1)
+            busy_port = blocker.getsockname()[1]
+            try:
+                srv_fb, actual_port = _bind_http_server_with_fallback(
+                    preferred_port=busy_port,
+                    sync_dir=None,
+                    logs_dir=None,
+                    on_window_closed=None,
+                    on_window_active=None,
+                )
+                try:
+                    self.assertNotEqual(actual_port, busy_port)
+                    self.assertTrue(actual_port > 0)
+                finally:
+                    srv_fb.server_close()
+            finally:
+                blocker.close()
+
+            # 3. HTTP endpoints: /api/live-state, /api/catalog/status, /api/app/log,
+            #    POST /api/config (minimize_to_tray), POST /api/app/open-url (security guard!) & UI assertions
+            prev_env = os.environ.get("TARKOIDE_APP_DATA")
+            os.environ["TARKOIDE_APP_DATA"] = str(adir)
+            server = create_http_server(host="127.0.0.1", port=0, cache_dir=cdir)
+            port = server.server_address[1]
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                base = f"http://127.0.0.1:{port}"
+                html = urllib.request.urlopen(base + "/", timeout=5).read().decode("utf-8")
+                self.assertIn(".btnShowRoute", html)
+                self.assertNotIn(".btn-route", html)
+                for marker in (
+                    'id="prioTraderSelect"',
+                    'id="btnGoogleLogout"',
+                    'id="btnPickLogsDir"',
+                    'id="chkMinimizeToTray"',
+                    'id="btnRefreshCatalog"',
+                    'id="btnOpenDataDir"',
+                    'id="btnOpenLog"',
+                    "openExternalUrl",
+                    "pollLiveState",
+                ):
+                    self.assertIn(marker, html)
+
+                ls = json.loads(urllib.request.urlopen(base + "/api/live-state", timeout=5).read().decode("utf-8"))
+                self.assertIn("snapshot_sha256", ls)
+                cs = json.loads(urllib.request.urlopen(base + "/api/catalog/status", timeout=5).read().decode("utf-8"))
+                self.assertEqual(cs["modes"]["regular"]["count"], 1)
+                lg = json.loads(urllib.request.urlopen(base + "/api/app/log", timeout=5).read().decode("utf-8"))
+                self.assertIn("lines", lg)
+
+                # Persist minimize_to_tray via POST /api/config
+                req_cfg = urllib.request.Request(
+                    base + "/api/config",
+                    data=json.dumps({"minimize_to_tray": True}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                cfg_out = json.loads(urllib.request.urlopen(req_cfg, timeout=5).read().decode("utf-8"))
+                self.assertTrue(cfg_out["minimize_to_tray"])
+
+                # /api/app/open-url rejects file:// and javascript: with HTTP 400
+                for bad_url in ("file:///C:/Windows/win.ini", "javascript:alert(1)", "not-a-url"):
+                    req_bad = urllib.request.Request(
+                        base + "/api/app/open-url",
+                        data=json.dumps({"url": bad_url}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with self.assertRaises(urllib.error.HTTPError) as herr:
+                        urllib.request.urlopen(req_bad, timeout=5)
+                    self.assertEqual(herr.exception.code, 400)
+                    herr.exception.close()
+
+                # Valid https:// opens via default browser handler (mocked!)
+                target_hook = "os.startfile" if os.name == "nt" else "webbrowser.open"
+                with patch(target_hook) as m_open:
+                    req_ok = urllib.request.Request(
+                        base + "/api/app/open-url",
+                        data=json.dumps({"url": "https://escapefromtarkov.fandom.com/wiki/Debut"}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    ok_res = json.loads(urllib.request.urlopen(req_ok, timeout=5).read().decode("utf-8"))
+                    self.assertTrue(ok_res["opened"])
+                    m_open.assert_called_once_with("https://escapefromtarkov.fandom.com/wiki/Debut")
+            finally:
+                import logging
+
+                dlog = logging.getLogger("tarkoide.desktop")
+                for h in list(dlog.handlers):
+                    h.close()
+                    dlog.removeHandler(h)
+                server.shutdown()
+                server.server_close()
+                if prev_env is None:
+                    os.environ.pop("TARKOIDE_APP_DATA", None)
+                else:
+                    os.environ["TARKOIDE_APP_DATA"] = prev_env
 
 
 if __name__ == "__main__":

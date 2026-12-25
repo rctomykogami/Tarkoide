@@ -17,6 +17,8 @@ Supports three execution modes from a single `Tarkoide.exe` binary (no Python ne
 from __future__ import annotations
 
 import ctypes
+import logging
+from logging.handlers import RotatingFileHandler
 import os
 import subprocess
 import sys
@@ -28,8 +30,13 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from . import APP_NAME, __version__
-from .config import load_config
+from .config import default_app_data_dir, load_config
 from .consolidator import TarkoideConsolidator
+from .google_cloud import (
+    get_valid_access_token,
+    load_saved_tokens,
+    sync_local_logs_directly_to_sheets,
+)
 from .http_api import create_http_server
 from .local_db import sync_local_logs_to_local_db
 from .mcp_server import run_stdio_server
@@ -40,6 +47,12 @@ from .multi_pc import (
     run_multi_pc_cycle,
 )
 from .store import load_rich_catalog_cached_only
+from .tarkov_tracker import (
+    compute_push_plan_to_tracker,
+    fetch_tracker_account_and_progress,
+    load_tracker_token,
+    push_tasks_to_tracker,
+)
 
 try:
     import winreg  # type: ignore[import-not-found]
@@ -49,6 +62,104 @@ except ImportError:
 MUTEX_NAME = r"Local\TarkoideDesktopV2"
 STARTUP_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 STARTUP_VALUE_NAME = "TarkoideDesktop"
+
+_LOGGER = logging.getLogger("tarkoide.desktop")
+
+
+def get_diagnostic_log_path(app_dir: Optional[Path] = None) -> Path:
+    return (app_dir or default_app_data_dir()) / "tarkoide.log"
+
+
+def setup_diagnostic_logging(app_dir: Optional[Path] = None) -> Path:
+    """Configure lightweight rotating file logging (max 512 KB x 2) inside app data dir."""
+    log_path = get_diagnostic_log_path(app_dir)
+    try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        if not any(
+            isinstance(h, RotatingFileHandler) and Path(getattr(h, "baseFilename", "")) == log_path
+            for h in _LOGGER.handlers
+        ):
+            handler = RotatingFileHandler(
+                str(log_path),
+                maxBytes=512 * 1024,
+                backupCount=1,
+                encoding="utf-8",
+            )
+            handler.setFormatter(
+                logging.Formatter("%(asctime)s [%(levelname)s] %(message)s", "%Y-%m-%d %H:%M:%S")
+            )
+            _LOGGER.addHandler(handler)
+            _LOGGER.setLevel(logging.INFO)
+            _LOGGER.propagate = False
+    except OSError:
+        pass
+    return log_path
+
+
+def _show_fatal_error_box(title: str, message: str) -> None:
+    if os.name == "nt":
+        try:
+            ctypes.windll.user32.MessageBoxW(None, str(message), str(title), 0x00000010)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _bind_http_server_with_fallback(
+    preferred_port: int,
+    sync_dir: Optional[str],
+    logs_dir: Optional[str],
+    on_window_closed,
+    on_window_active,
+):
+    """Bind localhost HTTP server to preferred_port, falling back to nearby ports if busy."""
+    candidates = [preferred_port] + [preferred_port + offset for offset in range(1, 11)] + [0]
+    last_exc: Optional[OSError] = None
+    for cand in candidates:
+        try:
+            srv = create_http_server(
+                host="127.0.0.1",
+                port=cand,
+                sync_dir=sync_dir,
+                logs_dir=logs_dir,
+                on_window_closed=on_window_closed,
+                on_window_active=on_window_active,
+            )
+            return srv, int(srv.server_address[1])
+        except OSError as exc:
+            last_exc = exc
+            _LOGGER.warning("Puerto 127.0.0.1:%s ocupado (%s); probando siguiente...", cand, exc)
+            continue
+    raise last_exc or OSError("No se pudo abrir ningun puerto local disponible.")
+
+
+def _maybe_auto_push_tarkovtracker_bg(live_cfg) -> Optional[int]:
+    """Push newly synced progress to TarkovTracker when auto_push + WP token are active."""
+    if not getattr(live_cfg, "tarkovtracker_auto_push", False):
+        return None
+    saved_tt = load_tracker_token()
+    if not saved_tt or "WP" not in (saved_tt.get("permissions") or []):
+        return None
+    try:
+        prog = fetch_tracker_account_and_progress(
+            token=saved_tt["token"], host=saved_tt["host"]
+        )
+        tmode = prog.get("mapped_tarkoide_mode") or live_cfg.default_mode or "Regular"
+        c_now = TarkoideConsolidator.from_sync_folder(allow_network_catalog=False)
+        curr = c_now.list_quests(mode=tmode, limit=500)
+        cat = load_rich_catalog_cached_only(
+            "pvp-season" if tmode == "PvpSeason" else "regular"
+        )
+        valid_ids = {str(k).lower() for k in (cat or {}).keys()} if cat else None
+        plan = compute_push_plan_to_tracker(curr, prog, valid_catalog_ids=valid_ids)
+        if not plan:
+            return 0
+        res = push_tasks_to_tracker(
+            token=saved_tt["token"], updates=plan, host=saved_tt["host"]
+        )
+        return int(res.get("pushed_count", 0))
+    except Exception as exc:  # noqa: BLE001
+        _LOGGER.warning("Auto-push TarkovTracker omitido: %s", exc)
+        return None
 
 
 def get_bundle_root() -> Path:
@@ -216,9 +327,9 @@ def run_desktop_tray_app(
     port_override: Optional[int] = None,
     use_tray: Optional[bool] = None,
 ) -> int:
+    log_path = setup_diagnostic_logging()
     cfg = load_config()
-    port = int(port_override or cfg.api_port or 8742)
-    url = f"http://127.0.0.1:{port}"
+    preferred_port = int(port_override or cfg.api_port or 8742)
     tray_enabled = bool(cfg.minimize_to_tray) if use_tray is None else bool(use_tray)
     if minimized:
         tray_enabled = True
@@ -227,7 +338,7 @@ def run_desktop_tray_app(
     if mutex is None:
         # Already running — simply open/focus the Desktop window!
         if not minimized:
-            open_desktop_window(url)
+            open_desktop_window(f"http://127.0.0.1:{preferred_port}")
         return 0
 
     stop_event = threading.Event()
@@ -253,28 +364,48 @@ def run_desktop_tray_app(
             shutdown_timer["t"] = t
             t.start()
 
-    httpd = create_http_server(
-        host="127.0.0.1",
-        port=port,
-        sync_dir=cfg.sync_dir or None,
-        logs_dir=cfg.logs_dir or None,
-        on_window_closed=_schedule_shutdown_on_close,
-        on_window_active=_cancel_pending_shutdown,
+    try:
+        httpd, port = _bind_http_server_with_fallback(
+            preferred_port=preferred_port,
+            sync_dir=cfg.sync_dir or None,
+            logs_dir=cfg.logs_dir or None,
+            on_window_closed=_schedule_shutdown_on_close,
+            on_window_active=_cancel_pending_shutdown,
+        )
+    except Exception as exc:  # noqa: BLE001
+        _LOGGER.exception("Error fatal al iniciar servidor local TARKOIDE: %s", exc)
+        _release_mutex(mutex)
+        _show_fatal_error_box(
+            f"{APP_NAME} — Error al iniciar",
+            f"No se pudo iniciar el servidor local de TARKOIDE.\n\nDetalle: {exc}\n\nLog: {log_path}",
+        )
+        return 1
+
+    url = f"http://127.0.0.1:{port}"
+    _LOGGER.info(
+        "Iniciando %s v%s en %s (backend=%s, tray=%s)",
+        APP_NAME,
+        __version__,
+        url,
+        cfg.sync_backend,
+        tray_enabled,
     )
     server_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     server_thread.start()
 
     def _watcher_loop() -> None:
+        # Short initial delay so UI initial sync finishes first without contention
+        stop_event.wait(12)
         while not stop_event.is_set():
             try:
                 live_cfg = load_config()
+                resolved_logs = find_eft_logs_root(live_cfg.logs_dir or None)
+                rich = load_rich_catalog_cached_only("regular")
+                rich_szn = load_rich_catalog_cached_only("pvp-season")
+                valid_ids = {str(k).lower() for k in (rich or {}).keys()} | {
+                    str(k).lower() for k in (rich_szn or {}).keys()
+                }
                 if live_cfg.sync_backend == "local":
-                    resolved_logs = find_eft_logs_root(live_cfg.logs_dir or None)
-                    rich = load_rich_catalog_cached_only("regular")
-                    rich_szn = load_rich_catalog_cached_only("pvp-season")
-                    valid_ids = {str(k).lower() for k in (rich or {}).keys()} | {
-                        str(k).lower() for k in (rich_szn or {}).keys()
-                    }
                     lres = sync_local_logs_to_local_db(
                         logs_root=resolved_logs,
                         trusted_profiles=live_cfg.trusted_profiles,
@@ -283,6 +414,11 @@ def run_desktop_tray_app(
                         dry_run=not bool(live_cfg.auto_publish_sync),
                     )
                     if lres.get("events_appended", 0) > 0:
+                        _LOGGER.info(
+                            "Watcher local: +%s eventos (total=%s)",
+                            lres.get("events_appended"),
+                            lres.get("total_events_after"),
+                        )
                         try:
                             c_now = TarkoideConsolidator.from_sync_folder(allow_network_catalog=False)
                             export_universal_ai_bundle(
@@ -292,6 +428,32 @@ def run_desktop_tray_app(
                             )
                         except Exception:  # noqa: BLE001
                             pass
+                        _maybe_auto_push_tarkovtracker_bg(live_cfg)
+                elif (
+                    live_cfg.sync_backend == "google_oauth"
+                    and load_saved_tokens() is not None
+                    and live_cfg.spreadsheet_id
+                ):
+                    access_tok = get_valid_access_token(
+                        live_cfg.google_client_id, live_cfg.google_client_secret
+                    )
+                    gres = sync_local_logs_directly_to_sheets(
+                        access_token=access_tok,
+                        spreadsheet_id=live_cfg.spreadsheet_id,
+                        logs_root=resolved_logs,
+                        rich_catalog=rich,
+                        dry_run=not bool(live_cfg.auto_publish_sync),
+                        trusted_profiles=live_cfg.trusted_profiles,
+                        ignored_profiles=live_cfg.ignored_profiles,
+                        valid_quest_ids=valid_ids or None,
+                    )
+                    if gres.get("events_appended", 0) > 0:
+                        _LOGGER.info(
+                            "Watcher Google OAuth: +%s eventos (total=%s)",
+                            gres.get("events_appended"),
+                            gres.get("total_events_after"),
+                        )
+                        _maybe_auto_push_tarkovtracker_bg(live_cfg)
                 elif live_cfg.sync_backend == "tarkoide_sync":
                     run_multi_pc_cycle(
                         logs_dir=live_cfg.logs_dir or None,
@@ -300,9 +462,10 @@ def run_desktop_tray_app(
                         export_dir=default_ai_exports_dir(),
                         write_status=True,
                     )
-                interval = max(15, int(live_cfg.watch_interval_seconds or 60))
-            except Exception:  # noqa: BLE001
-                interval = 60
+                interval = max(15, min(30, int(live_cfg.watch_interval_seconds or 30)))
+            except Exception as exc:  # noqa: BLE001
+                _LOGGER.warning("Watcher ciclo con aviso: %s", exc)
+                interval = 45
             stop_event.wait(interval)
 
     watcher_thread = threading.Thread(target=_watcher_loop, daemon=True)

@@ -1895,16 +1895,88 @@ class TarkoideConsolidator:
                         is_met = eff_prestige >= int(m_pr.group(1))
             unlock_condition_items.append({"label": ex_s, "met": bool(is_met)})
 
+        # 4. Formatted objectives of this target quest itself (for quick reference inside "Ver ruta")
+        route_objectives: List[Dict[str, Any]] = []
+        for o in target.get("objectives") or []:
+            if not isinstance(o, dict):
+                continue
+            otype = str(o.get("type") or "")
+            desc_o = str(o.get("description") or otype).strip()
+            if not desc_o:
+                continue
+            o_maps: List[str] = []
+            for mp in o.get("maps") or []:
+                m_raw = str(mp.get("name") or "") if isinstance(mp, dict) else str(mp or "")
+                m_norm = normalize_map_name(m_raw)
+                if m_norm and m_norm not in o_maps:
+                    o_maps.append(m_norm)
+            o_keys: List[str] = []
+            for kgrp in o.get("requiredKeys") or []:
+                glist = kgrp if isinstance(kgrp, list) else [kgrp]
+                for kitem in glist:
+                    kn = str(kitem.get("name") or "") if isinstance(kitem, dict) else str(kitem or "")
+                    if kn and kn not in o_keys:
+                        o_keys.append(kn)
+            marker_obj = o.get("markerItem")
+            marker_nm = (
+                str(marker_obj.get("name") or "")
+                if isinstance(marker_obj, dict)
+                else ""
+            )
+            plant_items: List[str] = []
+            if otype == "plantItem":
+                pitems = [it for it in (o.get("items") or []) if isinstance(it, dict) and it.get("name")]
+                if len(pitems) == 1:
+                    plant_items.append(str(pitems[0]["name"]))
+                elif len(pitems) > 1:
+                    names_p = [str(it["name"]) for it in pitems]
+                    first_word = names_p[0].split()[0] if names_p[0].split() else ""
+                    if first_word and all(n.lower().startswith(first_word.lower()) for n in names_p):
+                        plant_items.append(f"{first_word} (cualquier tipo)")
+                    else:
+                        plant_items.append(" / ".join(names_p[:2]) + (f" (+{len(names_p) - 2})" if len(names_p) > 2 else ""))
+            flare_nm = ""
+            dlow = desc_o.lower()
+            if otype == "useItem" and "flare" in dlow:
+                if "red" in dlow:
+                    flare_nm = "RSP-30 reactive signal cartridge (Red)"
+                elif "yellow" in dlow:
+                    flare_nm = "RSP-30 reactive signal cartridge (Yellow)"
+                elif "green" in dlow:
+                    flare_nm = "RSP-30 reactive signal cartridge (Green)"
+                else:
+                    flare_nm = "Signal flare cartridge"
+            elif otype == "extract" and "(flare)" in dlow:
+                flare_nm = "RSP-30 reactive signal cartridge (Green)"
+            route_objectives.append(
+                {
+                    "type": otype,
+                    "description": desc_o,
+                    "optional": bool(o.get("optional", False)),
+                    "found_in_raid": bool(o.get("foundInRaid", False)),
+                    "count": int(o.get("count") or 1),
+                    "maps": o_maps,
+                    "keys": o_keys,
+                    "marker": marker_nm,
+                    "plant_items": plant_items,
+                    "flare": flare_nm,
+                }
+            )
+
         prereq_total = max(0, len(steps) - 1)
         return {
             "mode": mode,
             "target_quest_id": quest_id,
             "target_name": str(target.get("name") or quest_id),
             "target_status": target_status,
+            "trader": tr_name_t,
             "trader_level": tr_ll_t,
+            "primary_map": str((target.get("map") or {}).get("name") or "Sin mapa unico"),
+            "wiki_link": str(target.get("wikiLink") or ""),
             "min_level": min_pl,
             "unlock_conditions": unlock_conditions,
             "unlock_condition_items": unlock_condition_items,
+            "objectives": route_objectives,
             "has_prereqs": prereq_total > 0,
             "prereq_total": prereq_total,
             "prereq_remaining": prereq_remaining,

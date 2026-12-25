@@ -192,7 +192,51 @@
       border-radius: 6px;
       display: none;
       z-index: 99;
+      max-width: 440px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
     }
+    .toast.warn {
+      background: #2e2618;
+      border-color: var(--amber);
+      color: #f6dfb5;
+    }
+    .toast.error {
+      background: #301c1a;
+      border-color: var(--red);
+      color: #ffd8d2;
+    }
+    .search-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+    }
+    .search-wrap input {
+      padding-right: 26px;
+    }
+    .search-clear {
+      position: absolute;
+      right: 5px;
+      background: transparent;
+      border: none;
+      color: var(--muted);
+      padding: 2px 5px;
+      font-size: 13px;
+      line-height: 1;
+      display: none;
+      cursor: pointer;
+    }
+    .search-clear:hover { color: var(--sand); border: none; }
+    .sticky-table thead th {
+      position: sticky;
+      top: 59px;
+      background: var(--bg-panel);
+      z-index: 5;
+      box-shadow: 0 1px 0 var(--border);
+    }
+    ::-webkit-scrollbar { width: 9px; height: 9px; }
+    ::-webkit-scrollbar-track { background: #141715; }
+    ::-webkit-scrollbar-thumb { background: #333a34; border-radius: 6px; border: 2px solid #141715; }
+    ::-webkit-scrollbar-thumb:hover { background: #4f584d; }
     .loading-overlay {
       position: fixed;
       inset: 0;
@@ -353,11 +397,15 @@
     <section id="tab-resumen" class="tab active">
       <div class="card" id="accountGuardBanner" style="display:none; margin-bottom:16px; border-color:var(--sand); background:rgba(212,195,160,0.08);"></div>
       <div class="card" id="onboardingCard" style="margin-bottom:16px; border-color:var(--border-hi);">
-        <div class="row" style="justify-content:space-between; margin-bottom:8px;">
-          <h2 style="margin:0;">Asistente rápido (funciona 100 % sin cuentas · nube opcional)</h2>
-          <span class="tag" id="onboardingBadge">Verificando...</span>
+        <div class="row" style="justify-content:space-between; margin-bottom:0;" id="onboardingHeaderRow">
+          <div class="row" style="margin:0; gap:8px;">
+            <h2 style="margin:0;">Asistente rápido</h2>
+            <span class="tag" id="onboardingBadge">Verificando...</span>
+            <span id="onboardingCompactNote" style="font-size:12px; color:var(--muted);"></span>
+          </div>
+          <button type="button" id="btnToggleOnboarding" style="padding:3px 9px; font-size:11px; display:none;">Mostrar detalles</button>
         </div>
-        <div class="grid-4" style="margin-bottom:0;" id="onboardingSteps"></div>
+        <div class="grid-4" style="margin-top:10px; margin-bottom:0;" id="onboardingSteps"></div>
       </div>
       <div class="grid-4">
         <div class="card"><div class="kpi-label" id="kpiTotalLabel">Eventos guardados</div><div class="kpi-val" id="kpiTotal">-</div><div class="kpi-sub" id="kpiReceipt">Verificando estado...</div></div>
@@ -387,7 +435,10 @@
               Elegí el mapa al que vas a entrar para ver <b>qué llaves, marcadores/ítems a plantar y equipamiento</b> llevar antes de dar Ready, más los objetivos exactos de tus misiones activas.
             </p>
           </div>
-          <input id="raidMapFilter" autocomplete="off" placeholder="Buscar mapa, llave o misión..." style="min-width:210px;" />
+          <span class="search-wrap">
+            <input id="raidMapFilter" autocomplete="off" placeholder="Buscar mapa, llave o misión..." style="min-width:210px;" />
+            <button type="button" class="search-clear" data-clear="raidMapFilter" title="Limpiar búsqueda (Esc)">×</button>
+          </span>
         </div>
         <div id="raidMapPills" class="row" style="margin-bottom:14px;"></div>
         <div id="raidContainer">Cargando checklist pre-raid...</div>
@@ -410,11 +461,17 @@
               <option value="completed">Misiones completadas</option>
               <option value="all">Todas las misiones</option>
             </select>
-            <input id="prioSearchInput" autocomplete="off" placeholder="Buscar misión, bala, trader o mapa..." style="min-width:210px;" />
+            <select id="prioTraderSelect" title="Filtrar por comerciante">
+              <option value="all">Comerciante: Todos</option>
+            </select>
+            <span class="search-wrap">
+              <input id="prioSearchInput" autocomplete="off" placeholder="Buscar misión, bala, trader o mapa..." style="min-width:205px;" />
+              <button type="button" class="search-clear" data-clear="prioSearchInput" title="Limpiar búsqueda (Esc)">×</button>
+            </span>
             <span class="tag" id="prioCountBadge">-</span>
           </div>
         </div>
-        <table>
+        <table class="sticky-table">
           <thead>
             <tr>
               <th>#</th>
@@ -460,11 +517,14 @@
               <option value="all">Todas las misiones</option>
               <option value="kappa">Solo Kappa</option>
             </select>
-            <input id="itemsSearchInput" autocomplete="off" placeholder="Buscar ítem o misión..." style="min-width:200px;" />
+            <span class="search-wrap">
+              <input id="itemsSearchInput" autocomplete="off" placeholder="Buscar ítem o misión..." style="min-width:200px;" />
+              <button type="button" class="search-clear" data-clear="itemsSearchInput" title="Limpiar búsqueda (Esc)">×</button>
+            </span>
             <span class="tag" id="itemsCountBadge">-</span>
           </div>
         </div>
-        <table>
+        <table class="sticky-table">
           <thead><tr><th>Objeto FIR / Categoría</th><th>Cant.</th><th>Misiones (clic para ver)</th></tr></thead>
           <tbody id="itemsTable"><tr><td colspan="3">Cargando...</td></tr></tbody>
         </table>
@@ -556,19 +616,42 @@
               <button id="btnSwitchLocal" style="display:none;">Volver a Modo Local autónomo</button>
             </div>
           </div>
-          <div class="row" style="margin-top:12px;">
+          <div class="row" style="margin-top:12px; margin-bottom:6px;">
             <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
               <input type="checkbox" id="chkStartup" /> Abrir TARKOIDE automáticamente al prender Windows (en la bandeja)
             </label>
           </div>
+          <div class="row" style="margin-top:4px;">
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+              <input type="checkbox" id="chkMinimizeToTray" /> Minimizar a la bandeja al cerrar la ventana <span style="font-size:11px; color:var(--muted);">(aplica al reiniciar)</span>
+            </label>
+          </div>
           <div class="field" style="margin-top:10px;">
             <label>Carpeta de logs de Tarkov (dejar vacío para detectar sola)</label>
-            <input id="cfgLogsDir" autocomplete="off" spellcheck="false" placeholder="Autodetectado automáticamente" />
+            <div class="row" style="margin:0; gap:8px;">
+              <input id="cfgLogsDir" style="flex:1;" autocomplete="off" spellcheck="false" placeholder="Autodetectado automáticamente" />
+              <button type="button" id="btnPickLogsDir">Elegir carpeta</button>
+            </div>
           </div>
           <div class="row">
             <button class="primary" id="btnSaveCfg">Guardar cambios</button>
           </div>
           <div id="cfgStatus" style="font-size:12px; color:var(--muted); margin-bottom:10px;"></div>
+
+          <div class="map-block" style="margin-top:10px;">
+            <div class="row" style="justify-content:space-between; margin-bottom:6px;">
+              <b style="font-size:12px; color:var(--sand);">Catálogo de misiones y diagnóstico</b>
+              <span class="tag" id="catalogFreshnessBadge">Verificando...</span>
+            </div>
+            <div style="font-size:12px; color:var(--muted); margin-bottom:8px;">
+              Si BSG publica un parche de Tarkov, podés forzar la actualización del catálogo oficial en 1 clic o abrir tus archivos locales de diagnóstico.
+            </div>
+            <div class="row" style="margin:0; gap:8px;">
+              <button type="button" id="btnRefreshCatalog">Actualizar catálogo de misiones</button>
+              <button type="button" id="btnOpenDataDir">Abrir carpeta de datos</button>
+              <button type="button" id="btnOpenLog">Ver log de diagnóstico</button>
+            </div>
+          </div>
 
           <details style="margin-top:10px; border-top:1px solid var(--border); padding-top:10px;">
             <summary style="cursor:pointer; color:var(--sand); font-size:13px; font-weight:600;">Vía avanzada (100 % opcional): conectar Google Sheets / Drive directo</summary>
@@ -583,7 +666,10 @@
               <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">
                 Abre la página oficial de Google en tu navegador para que <b>elijas qué cuenta de Google vincular</b>. TARKOIDE solo puede ver y crear sus propios archivos, nunca todo tu Drive.
               </div>
-              <button class="primary" id="btnGoogleLogin">1. Iniciar sesión con Google</button>
+              <div class="row" style="margin:0;">
+                <button class="primary" id="btnGoogleLogin">1. Iniciar sesión con Google</button>
+                <button type="button" id="btnGoogleLogout" style="display:none;">Cerrar sesión de Google</button>
+              </div>
               <div id="devOAuthNotice" style="display:none; margin-top:8px; font-size:11px; color:var(--muted);">
                 <span>Configuración única de desarrollador pendiente:</span>
                 <button id="btnImportOAuthJson" style="margin-left:6px; padding:4px 8px; font-size:11px;">Cargar oauth_client.json</button>
@@ -745,9 +831,13 @@
       itemsKappa: false,
       prioData: null,
       prioScope: 'active',
+      prioTrader: 'all',
       prioGoal: 'all',
       prioSortCol: 'default',
-      prioSortDir: 'asc'
+      prioSortDir: 'asc',
+      onboardingExpanded: null,
+      lastLiveKey: '',
+      liveSyncBusy: false
     };
 
     function showLoading(title = 'Procesando...', sub = 'Aguardá un momento') {
@@ -760,12 +850,80 @@
       document.getElementById('loadingOverlay').classList.remove('open');
     }
 
-    function toast(msg) {
+    function toast(msg, kind = 'auto') {
       const t = document.getElementById('toast');
-      t.textContent = msg;
+      const text = String(msg ?? '');
+      let eff = kind;
+      if (eff === 'auto') {
+        const low = text.toLowerCase();
+        if (low.startsWith('error') || low.includes('no se pudo') || low.includes('fallo') || low.includes('venc')) {
+          eff = 'error';
+        } else if (low.includes('advertencia') || low.includes('pendiente') || low.includes('seleccioná') || low.includes('ingresá')) {
+          eff = 'warn';
+        } else {
+          eff = 'ok';
+        }
+      }
+      t.className = 'toast' + (eff === 'error' ? ' error' : (eff === 'warn' ? ' warn' : ''));
+      t.textContent = text;
       t.style.display = 'block';
       clearTimeout(window._toastTimer);
-      window._toastTimer = setTimeout(() => { t.style.display = 'none'; }, 3200);
+      window._toastTimer = setTimeout(() => { t.style.display = 'none'; }, eff === 'error' ? 5200 : 3400);
+    }
+
+    async function openExternalUrl(url) {
+      if (!url || !/^https?:\/\//i.test(url)) return;
+      try {
+        await api('/api/app/open-url', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ url })
+        });
+      } catch (err) {
+        window.open(url, '_blank', 'noopener');
+      }
+    }
+
+    // Intercept all external http(s) target="_blank" links so they open in the user's Windows DEFAULT browser (not trapped in Edge!)
+    document.addEventListener('click', (e) => {
+      const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+      if (!a) return;
+      const rawHref = a.getAttribute('href') || '';
+      if (/^https?:\/\//i.test(rawHref)) {
+        e.preventDefault();
+        openExternalUrl(rawHref);
+      }
+    });
+
+    function syncClearBtn(inputId) {
+      const inp = document.getElementById(inputId);
+      const btn = document.querySelector(`.search-clear[data-clear="${inputId}"]`);
+      if (inp && btn) {
+        btn.style.display = inp.value.length > 0 ? 'inline-block' : 'none';
+      }
+    }
+
+    function wireSearchClear(inputId, onChanged) {
+      const inp = document.getElementById(inputId);
+      const btn = document.querySelector(`.search-clear[data-clear="${inputId}"]`);
+      if (!inp) return;
+      inp.addEventListener('input', () => syncClearBtn(inputId));
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && inp.value) {
+          inp.value = '';
+          syncClearBtn(inputId);
+          if (onChanged) onChanged();
+        }
+      });
+      if (btn) {
+        btn.addEventListener('click', () => {
+          inp.value = '';
+          syncClearBtn(inputId);
+          inp.focus();
+          if (onChanged) onChanged();
+        });
+      }
+      syncClearBtn(inputId);
     }
 
     async function api(path, opts = {}) {
@@ -1107,18 +1265,24 @@
       if (!questName) return;
       const targetScope = statusHint === 'Completada' ? 'completed' : (statusHint === 'Activa' ? 'active' : 'all');
       state.prioScope = targetScope;
+      state.prioTrader = 'all';
       state.prioGoal = 'all';
       state.prioSortCol = 'default';
       const scopeSel = document.getElementById('prioScopeSelect');
       if (scopeSel) scopeSel.value = targetScope;
+      const trSel = document.getElementById('prioTraderSelect');
+      if (trSel) trSel.value = 'all';
       const goalSel = document.getElementById('prioGoalSelect');
       if (goalSel) goalSel.value = 'all';
       const searchIn = document.getElementById('prioSearchInput');
-      if (searchIn) searchIn.value = questName;
+      if (searchIn) {
+        searchIn.value = questName;
+        syncClearBtn('prioSearchInput');
+      }
       switchTab('prioridades');
       await loadPriorities();
       // Auto-expand "Ver ruta" for the clicked quest if it's the top exact match
-      const routeBtn = document.querySelector('#prioTable .btn-route');
+      const routeBtn = document.querySelector('#prioTable .btnShowRoute');
       if (routeBtn) routeBtn.click();
     }
 
@@ -1285,8 +1449,23 @@
         sel.value = curVal;
       }
 
+      const trSel = document.getElementById('prioTraderSelect');
+      const rawAll = Array.from(data.prioritized || []);
+      if (trSel) {
+        const traders = Array.from(new Set(rawAll.map(x => String(x.trader || '').trim()).filter(Boolean)))
+          .sort((a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' }));
+        const prevTr = state.prioTrader || 'all';
+        trSel.innerHTML = '<option value="all">Comerciante: Todos</option>' +
+          traders.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
+        trSel.value = (prevTr !== 'all' && traders.includes(prevTr)) ? prevTr : 'all';
+        state.prioTrader = trSel.value;
+      }
+
       const qFilter = (document.getElementById('prioSearchInput')?.value || '').trim().toLowerCase();
-      let list = Array.from(data.prioritized || []);
+      let list = rawAll;
+      if (state.prioTrader && state.prioTrader !== 'all') {
+        list = list.filter(x => String(x.trader || '') === state.prioTrader);
+      }
       if (qFilter) {
         list = list.filter(x =>
           (x.name || '').toLowerCase().includes(qFilter) ||
@@ -1416,6 +1595,26 @@
                 </div>`
               : '';
 
+            const routeObjs = Array.isArray(rt.objectives) ? rt.objectives : [];
+            const objsHtml = routeObjs.length
+              ? `<div style="margin-bottom:8px;">
+                  <div style="font-size:12px; margin-bottom:5px;"><b>Objetivos de la misión (${routeObjs.length}):</b></div>
+                  <ul style="margin:0 0 0 18px; padding:0; font-size:12px; color:var(--text);">
+                    ${routeObjs.map(o => {
+                      const obadges = [];
+                      if (o.maps && o.maps.length) obadges.push(`<span class="tag" style="opacity:0.85;">${esc(o.maps.join(' / '))}</span>`);
+                      if (o.keys && o.keys.length) obadges.push(`<span class="tag warn">🔑 ${esc(o.keys.join(', '))}</span>`);
+                      if (o.marker) obadges.push(`<span class="tag kappa">📦 ${esc(o.marker)}</span>`);
+                      if (o.plant_items && o.plant_items.length) obadges.push(`<span class="tag kappa">📦 ${esc(o.plant_items.join(', '))}</span>`);
+                      if (o.flare) obadges.push(`<span class="tag warn">🧨 ${esc(o.flare)}</span>`);
+                      if (o.found_in_raid) obadges.push('<span class="tag ok">FIR</span>');
+                      if (o.optional) obadges.push('<span class="tag" style="opacity:0.7;">Opcional</span>');
+                      return `<li style="margin:3px 0; ${o.optional ? 'opacity:0.75;' : ''}">${esc(o.description)} ${obadges.join(' ')}</li>`;
+                    }).join('')}
+                  </ul>
+                </div>`
+              : '';
+
             const prereqHtml = rt.has_prereqs
               ? `<div style="margin-bottom:8px;">
                   <div style="font-size:12px; margin-bottom:5px;">
@@ -1479,7 +1678,7 @@
               </div>
             `;
 
-            rCell.innerHTML = condsHtml + prereqHtml + downHtml + rewardsHtml + manualBarHtml;
+            rCell.innerHTML = condsHtml + objsHtml + prereqHtml + downHtml + rewardsHtml + manualBarHtml;
             rCell.querySelectorAll('.btnManualQuestStatus').forEach(mBtn => {
               mBtn.addEventListener('click', async () => {
                 const targetSt = mBtn.dataset.target;
@@ -1539,6 +1738,11 @@
       loadPriorities();
     });
 
+    document.getElementById('prioTraderSelect').addEventListener('change', (e) => {
+      state.prioTrader = e.target.value;
+      renderPriorities();
+    });
+
     document.getElementById('prioGoalSelect').addEventListener('change', (e) => {
       state.prioGoal = e.target.value;
       state.prioSortCol = 'default';
@@ -1546,6 +1750,9 @@
     });
 
     document.getElementById('prioSearchInput').addEventListener('input', renderPriorities);
+    wireSearchClear('raidMapFilter', renderRaidPlan);
+    wireSearchClear('prioSearchInput', renderPriorities);
+    wireSearchClear('itemsSearchInput', renderItems);
 
     document.getElementById('itemsScopeSelect').addEventListener('change', (e) => {
       state.itemsScope = e.target.value;
@@ -1646,6 +1853,23 @@
           </div>` : ''}
         </div>
       `;
+
+      const stepsBox = document.getElementById('onboardingSteps');
+      const toggleBtn = document.getElementById('btnToggleOnboarding');
+      const compactNote = document.getElementById('onboardingCompactNote');
+      if (state.onboardingExpanded === null) {
+        state.onboardingExpanded = !Boolean(onb.all_ready);
+      }
+      if (compactNote) {
+        compactNote.textContent = onb.all_ready
+          ? `${storageBadgeTxt} · Logs EFT OK · ${step3Badge}`
+          : 'Funciona 100 % sin cuentas · nube opcional';
+      }
+      if (stepsBox) stepsBox.style.display = state.onboardingExpanded ? 'grid' : 'none';
+      if (toggleBtn) {
+        toggleBtn.style.display = onb.all_ready ? 'inline-block' : 'none';
+        toggleBtn.textContent = state.onboardingExpanded ? 'Ocultar' : 'Mostrar detalles';
+      }
 
       const listEl = document.getElementById('aiClientsList');
       listEl.innerHTML = (onb.ai_clients || []).map(cl => `
@@ -1907,7 +2131,7 @@
 
     async function loadAll() {
       try {
-        const [summary, sync, cfg, startup, gstat, onb, acc, tt, guard, health] = await Promise.all([
+        const [summary, sync, cfg, startup, gstat, onb, acc, tt, guard, health, catSt] = await Promise.all([
           safeApi('/api/summary'),
           safeApi('/api/sync-status'),
           safeApi('/api/config'),
@@ -1917,7 +2141,8 @@
           safeApi('/api/account'),
           safeApi('/api/apps/tarkovtracker/status'),
           safeApi('/api/profiles/guard'),
-          safeApi('/health')
+          safeApi('/health'),
+          safeApi('/api/catalog/status')
         ]);
         if (health && health.version) {
           const vLabel = 'v' + health.version;
@@ -1927,6 +2152,10 @@
         }
         state.summary = summary;
         state.sync = sync;
+        if (summary) {
+          state.lastLiveKey = `${summary.snapshot_sha256 || ''}::${summary.total_events || 0}`;
+        }
+        if (catSt) renderCatalogFreshness(catSt);
         if (acc) renderAccountSlot(acc);
         if (tt) renderTrackerStatus(tt);
         if (guard) renderProfileGuard(guard);
@@ -1939,6 +2168,8 @@
           const b3 = document.getElementById('stepGoogleSyncBadge');
           b1.textContent = gstat.signed_in ? 'Conectado' : 'Pendiente';
           b1.className = gstat.signed_in ? 'tag ok' : 'tag warn';
+          const btnGLogout = document.getElementById('btnGoogleLogout');
+          if (btnGLogout) btnGLogout.style.display = gstat.signed_in ? 'inline-block' : 'none';
           b2.textContent = gstat.spreadsheet_id ? 'Vinculada' : 'Pendiente';
           b2.className = gstat.spreadsheet_id ? 'tag ok' : 'tag warn';
           const devNotice = document.getElementById('devOAuthNotice');
@@ -1994,6 +2225,8 @@
           document.getElementById('cfgBackend').value = cfg.sync_backend || 'local';
           document.getElementById('cfgSheetId').value = cfg.spreadsheet_id || '';
           document.getElementById('cfgLogsDir').value = cfg.logs_dir || '';
+          const chkTray = document.getElementById('chkMinimizeToTray');
+          if (chkTray) chkTray.checked = Boolean(cfg.minimize_to_tray);
         }
 
         const stdioSnippet = JSON.stringify({
@@ -2041,9 +2274,9 @@
       btn.addEventListener('click', async () => {
         const aiName = btn.dataset.ai || 'tu IA';
         const aiUrl = btn.dataset.url;
-        const ok = await copyBriefForAnyAI(`Progreso de ${state.mode} copiado — abriendo ${aiName} (apretá Ctrl+V y Enter)`);
+        const ok = await copyBriefForAnyAI(`Progreso de ${state.mode} copiado — abriendo ${aiName} en tu navegador predeterminado (apretá Ctrl+V y Enter)`);
         if (ok && aiUrl) {
-          window.open(aiUrl, '_blank', 'noopener');
+          openExternalUrl(aiUrl);
         }
       });
     });
@@ -2069,6 +2302,8 @@
     }
 
     async function runLiveSync(showToast = false) {
+      if (state.liveSyncBusy) return;
+      state.liveSyncBusy = true;
       const dot = document.getElementById('syncDot');
       const txt = document.getElementById('syncText');
       dot.className = 'dot warn';
@@ -2081,6 +2316,9 @@
         });
         state.sync = res;
         state.summary = await safeApi('/api/summary');
+        if (state.summary) {
+          state.lastLiveKey = `${state.summary.snapshot_sha256 || ''}::${state.summary.total_events || 0}`;
+        }
         const onb = await safeApi('/api/onboarding');
         if (onb) renderOnboardingAndClients(onb);
         await refreshModeViews();
@@ -2088,8 +2326,29 @@
       } catch (err) {
         dot.className = 'dot warn';
         txt.textContent = 'Error sync';
-        if (showToast) toast('Error sync: ' + err.message);
+        if (showToast) toast('Error sync: ' + err.message, 'error');
+      } finally {
+        state.liveSyncBusy = false;
       }
+    }
+
+    function renderCatalogFreshness(catSt) {
+      const b = document.getElementById('catalogFreshnessBadge');
+      if (!b || !catSt) return;
+      const reg = (catSt.modes && catSt.modes.regular) || {};
+      const dt = catSt.latest_fetched_at ? String(catSt.latest_fetched_at).slice(0, 16).replace('T', ' ') + ' UTC' : 'Sin caché';
+      b.textContent = reg.count ? `${reg.count} misiones · ${dt}` : dt;
+      b.className = reg.count ? 'tag ok' : 'tag warn';
+    }
+
+    const btnToggleOnb = document.getElementById('btnToggleOnboarding');
+    if (btnToggleOnb) {
+      btnToggleOnb.addEventListener('click', () => {
+        state.onboardingExpanded = !state.onboardingExpanded;
+        const stepsBox = document.getElementById('onboardingSteps');
+        if (stepsBox) stepsBox.style.display = state.onboardingExpanded ? 'grid' : 'none';
+        btnToggleOnb.textContent = state.onboardingExpanded ? 'Ocultar' : 'Mostrar detalles';
+      });
     }
 
     document.getElementById('btnSyncNow').addEventListener('click', async () => {
@@ -2140,19 +2399,87 @@
           default_mode: state.mode,
           sync_backend: document.getElementById('cfgBackend').value,
           spreadsheet_id: document.getElementById('cfgSheetId').value.trim(),
-          logs_dir: document.getElementById('cfgLogsDir').value.trim()
+          logs_dir: document.getElementById('cfgLogsDir').value.trim(),
+          minimize_to_tray: Boolean(document.getElementById('chkMinimizeToTray')?.checked)
         };
         await api('/api/config', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
         document.getElementById('cfgStatus').textContent = 'Configuración guardada correctamente.';
         toast('Configuración guardada');
-      } catch (err) { toast('Error: ' + err.message); }
+      } catch (err) { toast('Error: ' + err.message, 'error'); }
     });
 
     document.getElementById('chkStartup').addEventListener('change', async (e) => {
       try {
         const r = await api('/api/startup', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ enabled: e.target.checked }) });
         toast(r.enabled ? 'Inicio automático con Windows activado' : 'Inicio automático desactivado');
-      } catch (err) { toast('Error inicio Windows: ' + err.message); }
+      } catch (err) { toast('Error inicio Windows: ' + err.message, 'error'); }
+    });
+
+    document.getElementById('chkMinimizeToTray').addEventListener('change', async (e) => {
+      try {
+        await api('/api/config', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ minimize_to_tray: e.target.checked })
+        });
+        toast(e.target.checked
+          ? 'Minimizar a la bandeja activado (aplica al reiniciar TARKOIDE)'
+          : 'Al cerrar TARKOIDE se cerrará por completo (aplica al reiniciar)');
+      } catch (err) { toast('Error al guardar preferencia: ' + err.message, 'error'); }
+    });
+
+    document.getElementById('btnPickLogsDir').addEventListener('click', async () => {
+      const btn = document.getElementById('btnPickLogsDir');
+      btn.disabled = true;
+      toast('Abriendo explorador para elegir carpeta de Logs de Tarkov...');
+      try {
+        const cur = (document.getElementById('cfgLogsDir').value || '').trim();
+        const res = await api('/api/actions/pick-path', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ mode: 'folder', current_path: cur, title: 'Elegi la carpeta de Logs de Escape from Tarkov' })
+        });
+        if (res && res.path) {
+          document.getElementById('cfgLogsDir').value = res.path;
+          toast('Carpeta seleccionada (tocá Guardar cambios para confirmar)');
+        }
+      } catch (err) {
+        toast('Error al abrir selector: ' + err.message, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById('btnRefreshCatalog').addEventListener('click', async () => {
+      showLoading('Actualizando catálogo oficial...', 'Descargando misiones, llaves e ítems desde tarkov.dev');
+      try {
+        const res = await api('/api/catalog/refresh', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: '{}'
+        });
+        renderCatalogFreshness(res);
+        toast(`Catálogo actualizado (${res.regular_count || 0} misiones Regular · ${res.pvp_season_count || 0} Seasonal)`);
+        await refreshModeViews();
+      } catch (err) {
+        toast('Error al actualizar catálogo: ' + err.message, 'error');
+      } finally {
+        hideLoading();
+      }
+    });
+
+    document.getElementById('btnOpenDataDir').addEventListener('click', async () => {
+      try {
+        const res = await api('/api/app/open-data-dir', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
+        toast('Carpeta abierta: ' + (res.path || ''));
+      } catch (err) { toast('Error al abrir carpeta: ' + err.message, 'error'); }
+    });
+
+    document.getElementById('btnOpenLog').addEventListener('click', async () => {
+      try {
+        await api('/api/app/open-log', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
+        toast('Log de diagnóstico abierto');
+      } catch (err) { toast('Error al abrir log: ' + err.message, 'error'); }
     });
 
     document.getElementById('btnGoogleLogin').addEventListener('click', async () => {
@@ -2162,7 +2489,18 @@
         document.getElementById('cfgStatus').textContent = 'Sesión de Google conectada correctamente.';
         toast('Google conectado');
         await loadAll();
-      } catch (err) { toast('Google OAuth: ' + err.message); }
+      } catch (err) { toast('Google OAuth: ' + err.message, 'error'); }
+    });
+
+    document.getElementById('btnGoogleLogout').addEventListener('click', async () => {
+      const ok = confirm('¿Cerrar tu sesión de Google en TARKOIDE? Tu progreso se respaldará en local_db.json para que no pierdas ningún dato.');
+      if (!ok) return;
+      try {
+        await api('/api/google/logout', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
+        document.getElementById('cfgStatus').textContent = 'Sesión de Google cerrada (respaldo local activo).';
+        toast('Sesión de Google cerrada');
+        await loadAll();
+      } catch (err) { toast('Error al cerrar sesión: ' + err.message, 'error'); }
     });
 
     document.getElementById('btnImportOAuthJson').addEventListener('click', async () => {
@@ -2580,9 +2918,29 @@
       }
     }
 
+    async function pollLiveState() {
+      if (document.hidden || state.liveSyncBusy) return;
+      const ls = await safeApi('/api/live-state');
+      if (!ls || !ls.snapshot_sha256) return;
+      const nextKey = `${ls.snapshot_sha256}::${ls.total_events || 0}`;
+      if (state.lastLiveKey && nextKey !== state.lastLiveKey) {
+        const prevEvents = Number((state.lastLiveKey.split('::')[1]) || 0);
+        const delta = Math.max(0, Number(ls.total_events || 0) - prevEvents);
+        state.lastLiveKey = nextKey;
+        const [summary, sync] = await Promise.all([safeApi('/api/summary'), safeApi('/api/sync-status')]);
+        if (summary) state.summary = summary;
+        if (sync) state.sync = sync;
+        await refreshModeViews();
+        toast(delta > 0 ? `Progreso actualizado automáticamente (+${delta} eventos desde Tarkov)` : 'Progreso actualizado automáticamente');
+      } else if (!state.lastLiveKey) {
+        state.lastLiveKey = nextKey;
+      }
+    }
+
     loadAll().then(() => {
       runLiveSync(false);
       checkForUpdates();
+      setInterval(pollLiveState, 20000);
     });
   </script>
 </body>
