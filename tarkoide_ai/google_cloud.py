@@ -780,12 +780,20 @@ def read_account_profile_from_sheet(
             out[str(row[0]).strip()] = str(row[1]).strip()
     if not out:
         return {}
-    return {
+    mode_reset_at: Dict[str, str] = {}
+    if out.get("reset_regular"):
+        mode_reset_at["Regular"] = out["reset_regular"]
+    if out.get("reset_pvpseason"):
+        mode_reset_at["PvpSeason"] = out["reset_pvpseason"]
+    res_prof: Dict[str, Any] = {
         "name": out.get("account_name", ""),
         "level": int(out["account_level"]) if out.get("account_level", "").isdigit() else 0,
         "prestige": int(out["account_prestige"]) if out.get("account_prestige", "").isdigit() else 0,
         "faction": out.get("account_faction", ""),
     }
+    if mode_reset_at:
+        res_prof["mode_reset_at"] = mode_reset_at
+    return res_prof
 
 
 def write_account_profile_to_sheet(
@@ -796,6 +804,7 @@ def write_account_profile_to_sheet(
     prestige: int,
     faction: str,
     api_fn: Any = None,
+    mode_reset_at: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """Persist portable PMC profile metadata to `T2_Perfil` so any new PC restores it automatically."""
     call = api_fn or _api_request
@@ -813,8 +822,11 @@ def write_account_profile_to_sheet(
         ["account_prestige", str(max(0, int(prestige or 0))), now_utc],
         ["account_faction", sanitize_cell_value(faction), now_utc],
     ]
+    if mode_reset_at is not None:
+        rows.append(["reset_regular", sanitize_cell_value(str(mode_reset_at.get("Regular") or "")), now_utc])
+        rows.append(["reset_pvpseason", sanitize_cell_value(str(mode_reset_at.get("PvpSeason") or "")), now_utc])
     sid = urllib.parse.quote(spreadsheet_id)
-    rng = urllib.parse.quote("T2_Perfil!A1:C5")
+    rng = urllib.parse.quote(f"T2_Perfil!A1:C{len(rows)}")
     call(
         f"{SHEETS_API_BASE}/{sid}/values/{rng}?valueInputOption=RAW",
         access_token=access_token,
@@ -837,6 +849,7 @@ def sync_local_logs_directly_to_sheets(
     trusted_profiles: Optional[Dict[str, str]] = None,
     ignored_profiles: Optional[List[str]] = None,
     valid_quest_ids: Optional[set] = None,
+    mode_reset_at: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """Direct bidirectional Drive-free sync between local EFT logs and Google Sheets API v4."""
     call = api_fn or _api_request
@@ -1039,6 +1052,7 @@ def sync_local_logs_directly_to_sheets(
         consolidator = TarkoideConsolidator(
             snapshot=combined_snap,
             rich_catalog=rich_catalog or {},
+            mode_reset_at=mode_reset_at,
         )
         vista_rows = build_vista_ia_rows(consolidator)
         res_v = write_vista_ia_to_sheet(
@@ -1092,6 +1106,8 @@ def apply_ocr_reconciliation_directly_to_sheets(
     api_fn: Any = None,
     upload_fn: Any = None,
     timestamp_local: Optional[str] = None,
+    cycle_cutoff: Optional[str] = None,
+    mode_reset_at: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """Apply verified OCR quest updates directly to Google Sheets API v4 (zero Drive Desktop needed)."""
     import re
@@ -1117,8 +1133,14 @@ def apply_ocr_reconciliation_directly_to_sheets(
     else:
         perfil = sha256_bytes(f"ocr-only|{mode}".encode("utf-8"))
 
+    cut_clean = str(cycle_cutoff or (mode_reset_at or {}).get(mode) or "").strip()
+    active_mode_events = (
+        [e for e in mode_events if str(e.get("FechaLog") or "") >= cut_clean]
+        if cut_clean
+        else mode_events
+    )
     latest_tipo_by_quest: Dict[str, int] = {
-        str(ev["MisionID"]): int(ev["Tipo"]) for ev in mode_events
+        str(ev["MisionID"]): int(ev["Tipo"]) for ev in active_mode_events
     }
     existing_ids = {str(e["EventoID"]) for e in remote.events}
     now_local = timestamp_local or time.strftime("%Y-%m-%d %H:%M:%S.000")
@@ -1148,7 +1170,12 @@ def apply_ocr_reconciliation_directly_to_sheets(
             continue
         seen_req.add((qid, tipo))
 
-        eid = sha256_bytes(f"ocr-reconcile|{mode}|{perfil}|{qid}|{tipo}".encode("utf-8"))
+        eid_seed = (
+            f"ocr-reconcile|{mode}|{perfil}|{qid}|{tipo}|{cut_clean}"
+            if cut_clean
+            else f"ocr-reconcile|{mode}|{perfil}|{qid}|{tipo}"
+        )
+        eid = sha256_bytes(eid_seed.encode("utf-8"))
         if eid in existing_ids:
             skipped += 1
             continue
@@ -1225,6 +1252,7 @@ def apply_ocr_reconciliation_directly_to_sheets(
         consolidator = TarkoideConsolidator(
             snapshot=combined_snap,
             rich_catalog=rich_catalog or {},
+            mode_reset_at=mode_reset_at,
         )
         vista_rows = build_vista_ia_rows(consolidator)
         res_v = write_vista_ia_to_sheet(

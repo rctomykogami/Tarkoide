@@ -113,9 +113,20 @@ class TarkoideConsolidator:
         name_catalogs: Optional[Dict[str, NameCatalog]] = None,
         rich_catalog: Optional[Dict[str, Dict[str, Any]]] = None,
         rich_catalogs_by_mode: Optional[Dict[str, Dict[str, Dict[str, Any]]]] = None,
+        mode_reset_at: Optional[Dict[str, str]] = None,
     ) -> None:
         self.snapshot = snapshot
         self.name_catalogs = name_catalogs or {}
+        self.mode_reset_at: Dict[str, str] = {
+            str(k): str(v).strip()
+            for k, v in (mode_reset_at or {}).items()
+            if k and str(v or "").strip()
+        }
+        self._mode_cutoff_dt: Dict[str, datetime] = {}
+        for m_k, ts_s in self.mode_reset_at.items():
+            dt_cut = parse_log_datetime(ts_s)
+            if dt_cut is not None:
+                self._mode_cutoff_dt[m_k.lower()] = dt_cut
         self.rich_catalogs_by_mode: Dict[str, Dict[str, Dict[str, Any]]] = (
             rich_catalogs_by_mode or {}
         )
@@ -131,6 +142,17 @@ class TarkoideConsolidator:
             (q.mode, q.quest_id): q for q in self._quests
         }
 
+    def _event_in_active_cycle(self, ev: Dict[str, Any]) -> bool:
+        """Return True if an event belongs to the active (post-wipe/prestige) cycle of its mode."""
+        mode_l = str(ev.get("Modo") or "").strip().lower()
+        cutoff_dt = self._mode_cutoff_dt.get(mode_l)
+        if cutoff_dt is None:
+            return True
+        ev_dt = parse_log_datetime(str(ev.get("FechaLog") or ""))
+        if ev_dt is None:
+            return False
+        return ev_dt >= cutoff_dt
+
     @classmethod
     def from_sync_folder(
         cls,
@@ -140,6 +162,7 @@ class TarkoideConsolidator:
         cache_dir: Optional[Path] = None,
         app_dir: Optional[Path] = None,
     ) -> "TarkoideConsolidator":
+        resolved_reset_at: Dict[str, str] = {}
         if sync_folder is not None:
             folder = find_sync_folder(sync_folder)
             if folder is None:
@@ -154,6 +177,7 @@ class TarkoideConsolidator:
                 cfg = load_config(resolved_app_dir)
                 backend = str(cfg.sync_backend or "local").strip() or "local"
                 cfg_sync_dir = cfg.sync_dir or None
+                resolved_reset_at = dict(cfg.mode_reset_at or {})
             except Exception:  # noqa: BLE001
                 backend = "local"
                 cfg_sync_dir = None
@@ -211,6 +235,7 @@ class TarkoideConsolidator:
             snapshot=snapshot,
             name_catalogs=name_catalogs,
             rich_catalogs_by_mode=rich_by_mode,
+            mode_reset_at=resolved_reset_at,
         )
 
     def _get_rich_task(self, mode: str, quest_id: str) -> Optional[Dict[str, Any]]:
@@ -339,6 +364,8 @@ class TarkoideConsolidator:
             qid = str(ev.get("MisionID", ""))
             if not mode or not qid:
                 continue
+            if not self._event_in_active_cycle(ev):
+                continue
             grouped[(mode, qid)].append(ev)
 
         quests: List[ConsolidatedQuest] = []
@@ -399,9 +426,14 @@ class TarkoideConsolidator:
 
     def get_summary(self) -> Dict[str, Any]:
         by_mode: Dict[str, Dict[str, Any]] = {}
-        modes = sorted({str(e.get("Modo", "")) for e in self.snapshot.events if e.get("Modo")})
+        modes = sorted(
+            {str(e.get("Modo", "")) for e in self.snapshot.events if e.get("Modo")}
+            | set(self.mode_reset_at.keys())
+        )
         for mode in modes:
-            mode_events = [e for e in self.snapshot.events if e.get("Modo") == mode]
+            all_mode_events = [e for e in self.snapshot.events if e.get("Modo") == mode]
+            mode_events = [e for e in all_mode_events if self._event_in_active_cycle(e)]
+            archived_events = len(all_mode_events) - len(mode_events)
             mode_quests = [q for q in self._quests if q.mode == mode]
             status_counts: Dict[str, int] = defaultdict(int)
             catalog_status_counts: Dict[str, int] = defaultdict(int)
@@ -419,6 +451,8 @@ class TarkoideConsolidator:
             ]
             by_mode[mode] = {
                 "events": len(mode_events),
+                "archived_events": archived_events,
+                "active_cycle_cutoff": self.mode_reset_at.get(mode),
                 "distinct_quests_observed": len(mode_quests),
                 "catalog_quests_observed": sum(catalog_status_counts.values()),
                 "operational_quests_observed": sum(operational_status_counts.values()),
@@ -1998,6 +2032,8 @@ class TarkoideConsolidator:
         parsed_events: List[Tuple[datetime, Dict[str, Any]]] = []
         for ev in self.snapshot.events:
             if mode and str(ev.get("Modo", "")).lower() != mode.lower():
+                continue
+            if not self._event_in_active_cycle(ev):
                 continue
             dt = parse_log_datetime(str(ev.get("FechaLog", "")))
             if dt is not None:

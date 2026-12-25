@@ -606,7 +606,7 @@ def create_http_server(
         access_token: Optional[str] = None,
         prefer_push: bool = False,
     ) -> Optional[Dict[str, Any]]:
-        """Keep PMC Name/Level/Prestige/Faction synced across PCs via T2_Perfil (best-effort)."""
+        """Keep PMC Name/Level/Prestige/Faction & per-mode cycle resets synced via T2_Perfil."""
         if not cfg.spreadsheet_id:
             return None
         try:
@@ -616,7 +616,12 @@ def create_http_server(
                     return None
                 tok = get_valid_access_token(cfg.google_client_id, cfg.google_client_secret)
             if prefer_push:
-                if cfg.account_name or cfg.account_level > 0 or cfg.account_prestige > 0:
+                if (
+                    cfg.account_name
+                    or cfg.account_level > 0
+                    or cfg.account_prestige > 0
+                    or cfg.mode_reset_at
+                ):
                     return write_account_profile_to_sheet(
                         access_token=tok,
                         spreadsheet_id=cfg.spreadsheet_id,
@@ -624,25 +629,39 @@ def create_http_server(
                         level=cfg.account_level,
                         prestige=cfg.account_prestige,
                         faction=cfg.account_faction,
+                        mode_reset_at=cfg.mode_reset_at if cfg.mode_reset_at else None,
                     )
                 return None
             remote_prof = read_account_profile_from_sheet(tok, cfg.spreadsheet_id)
-            if remote_prof and (
-                not cfg.account_name
-                or int(remote_prof.get("level") or 0) > int(cfg.account_level or 0)
-                or int(remote_prof.get("prestige") or 0) > int(cfg.account_prestige or 0)
-            ):
+            remote_resets = remote_prof.get("mode_reset_at") if isinstance(remote_prof, dict) else None
+            changed_local = False
+            if remote_prof:
                 if remote_prof.get("name") and not cfg.account_name:
                     cfg.account_name = str(remote_prof["name"])
+                    changed_local = True
                 if int(remote_prof.get("level") or 0) > int(cfg.account_level or 0):
                     cfg.account_level = int(remote_prof["level"])
+                    changed_local = True
                 if int(remote_prof.get("prestige") or 0) > int(cfg.account_prestige or 0):
                     cfg.account_prestige = int(remote_prof["prestige"])
+                    changed_local = True
                 if remote_prof.get("faction") and not cfg.account_faction:
                     cfg.account_faction = str(remote_prof["faction"])
-                save_config(cfg)
-                return {"restored_from_cloud": True, **remote_prof}
-            if not remote_prof and (cfg.account_name or cfg.account_level > 0):
+                    changed_local = True
+                if isinstance(remote_resets, dict):
+                    merged_r = dict(cfg.mode_reset_at or {})
+                    for mk in ("Regular", "PvpSeason"):
+                        rv = str(remote_resets.get(mk) or "").strip()
+                        lv = str(merged_r.get(mk) or "").strip()
+                        if rv and rv > lv:
+                            merged_r[mk] = rv
+                            changed_local = True
+                    if changed_local:
+                        cfg.mode_reset_at = merged_r
+                if changed_local:
+                    save_config(cfg)
+                    return {"restored_from_cloud": True, **remote_prof}
+            if not remote_prof and (cfg.account_name or cfg.account_level > 0 or cfg.mode_reset_at):
                 return write_account_profile_to_sheet(
                     access_token=tok,
                     spreadsheet_id=cfg.spreadsheet_id,
@@ -650,6 +669,7 @@ def create_http_server(
                     level=cfg.account_level,
                     prestige=cfg.account_prestige,
                     faction=cfg.account_faction,
+                    mode_reset_at=cfg.mode_reset_at if cfg.mode_reset_at else None,
                 )
         except Exception:  # noqa: BLE001
             return None
@@ -941,6 +961,37 @@ def create_http_server(
                     self._send_json(HTTPStatus.OK, _build_profile_guard_payload(cfg))
                     return
 
+                if path == "/api/cycles/status":
+                    cfg = load_config()
+                    c_cyc = _load()
+                    summ_c = c_cyc.get_summary()
+                    modes_info = {}
+                    for mk in ("Regular", "PvpSeason"):
+                        minfo = (summ_c.get("modes") or {}).get(mk) or {}
+                        cat_sc = minfo.get("catalog_status_counts") or minfo.get("status_counts") or {}
+                        modes_info[mk] = {
+                            "mode": mk,
+                            "active_cycle_cutoff": (cfg.mode_reset_at or {}).get(mk) or None,
+                            "active_events": int(minfo.get("events") or 0),
+                            "archived_events": int(minfo.get("archived_events") or 0),
+                            "active_quests": int(cat_sc.get("Activa") or 0),
+                            "completed_quests": int(cat_sc.get("Completada") or 0),
+                            "can_undo": any(
+                                str(h.get("mode") or "") == mk
+                                for h in (cfg.mode_reset_history or [])
+                            ),
+                        }
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {
+                            "modes": modes_info,
+                            "mode_reset_at": dict(cfg.mode_reset_at or {}),
+                            "history": list(cfg.mode_reset_history or [])[-12:],
+                            "backups_dir": str(default_app_data_dir() / "backups"),
+                        },
+                    )
+                    return
+
                 if path == "/api/apps/tarkovtracker/status":
                     cfg = load_config()
                     saved_tt = load_tracker_token()
@@ -975,6 +1026,7 @@ def create_http_server(
                     doc = export_local_db_backup(
                         profile=profile_meta,
                         fallback_events=c_now.snapshot.events,
+                        mode_reset_at=cfg.mode_reset_at,
                     )
                     stamp = _time.strftime("%Y%m%d-%H%M")
                     raw_b = json.dumps(doc, ensure_ascii=False, indent=2).encode("utf-8")
@@ -1492,7 +1544,8 @@ def create_http_server(
                         backup_doc = json.loads(Path(picked).read_text(encoding="utf-8-sig"))
                     res_imp = import_local_db_backup(backup_doc, dry_run=dry)
                     restored_prof = res_imp.get("restored_profile") or {}
-                    if not dry and restored_prof:
+                    restored_resets = res_imp.get("restored_mode_reset_at") or {}
+                    if not dry and (restored_prof or restored_resets):
                         prof_changed = False
                         if restored_prof.get("name") and not cfg.account_name:
                             cfg.account_name = str(restored_prof["name"])
@@ -1506,10 +1559,145 @@ def create_http_server(
                         if restored_prof.get("faction") and not cfg.account_faction:
                             cfg.account_faction = str(restored_prof["faction"])
                             prof_changed = True
+                        if isinstance(restored_resets, dict):
+                            merged_r = dict(cfg.mode_reset_at or {})
+                            for mk in ("Regular", "PvpSeason"):
+                                rv = str(restored_resets.get(mk) or "").strip()
+                                lv = str(merged_r.get(mk) or "").strip()
+                                if rv and rv > lv:
+                                    merged_r[mk] = rv
+                                    prof_changed = True
+                            cfg.mode_reset_at = merged_r
                         if prof_changed:
                             save_config(cfg)
                     res_imp["imported"] = True
                     self._send_json(HTTPStatus.OK, res_imp)
+                    return
+
+                if path == "/api/cycles/reset":
+                    import time as _time
+
+                    cfg = load_config()
+                    mode_target = str(req_obj.get("mode") or "").strip()
+                    if mode_target not in ("Regular", "PvpSeason"):
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {"error": "Debes indicar 'mode' valido: 'Regular' (Permanente) o 'PvpSeason' (Seasonal)."},
+                        )
+                        return
+                    reason = str(req_obj.get("reason") or ("prestige" if mode_target == "Regular" else "wipe")).strip().lower()
+                    cutoff_str = str(req_obj.get("cutoff") or _time.strftime("%Y-%m-%d %H:%M:%S.000")).strip()
+                    inc_prestige = bool(req_obj.get("increment_prestige", False)) and mode_target == "Regular"
+                    reset_level = bool(req_obj.get("reset_level", False)) and mode_target == "Regular"
+
+                    # 1. Always write an automatic non-destructive archive backup BEFORE applying cutoff
+                    c_before = _load()
+                    bak_dir = default_app_data_dir() / "backups"
+                    bak_dir.mkdir(parents=True, exist_ok=True)
+                    stamp = _time.strftime("%Y%m%d-%H%M%S")
+                    bak_path = bak_dir / f"tarkoide-pre-{reason}-{mode_target}-{stamp}.json"
+                    bak_doc = export_local_db_backup(
+                        profile={
+                            "name": cfg.account_name,
+                            "level": cfg.account_level,
+                            "prestige": cfg.account_prestige,
+                            "faction": cfg.account_faction,
+                        },
+                        fallback_events=c_before.snapshot.events,
+                        mode_reset_at=cfg.mode_reset_at,
+                    )
+                    bak_path.write_text(json.dumps(bak_doc, ensure_ascii=False, indent=2), encoding="utf-8")
+
+                    # 2. Apply cutoff strictly to mode_target (NEVER touches the other mode!)
+                    resets = dict(cfg.mode_reset_at or {})
+                    prev_cutoff = str(resets.get(mode_target) or "")
+                    resets[mode_target] = cutoff_str
+                    cfg.mode_reset_at = resets
+                    hist = list(cfg.mode_reset_history or [])
+                    hist.append(
+                        {
+                            "mode": mode_target,
+                            "reason": reason,
+                            "cutoff": cutoff_str,
+                            "previous_cutoff": prev_cutoff,
+                            "backup_path": str(bak_path),
+                            "created_utc": _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime()),
+                        }
+                    )
+                    cfg.mode_reset_history = hist[-30:]
+                    if inc_prestige:
+                        cfg.account_prestige = min(20, int(cfg.account_prestige or 0) + 1)
+                    if reset_level:
+                        cfg.account_level = 1
+                    save_config(cfg)
+
+                    # 3. Sync portable profile + refresh VistaIA/Drive MD if Google Sheets is active
+                    _sync_portable_pmc_profile(cfg, prefer_push=True)
+                    if cfg.sync_backend == "google_oauth" and load_saved_tokens() is not None and cfg.spreadsheet_id:
+                        try:
+                            tok = get_valid_access_token(cfg.google_client_id, cfg.google_client_secret)
+                            c_after = _load()
+                            write_vista_ia_to_sheet(tok, cfg.spreadsheet_id, build_vista_ia_rows(c_after))
+                        except Exception:  # noqa: BLE001
+                            pass
+
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {
+                            "ok": True,
+                            "mode": mode_target,
+                            "reason": reason,
+                            "cutoff": cutoff_str,
+                            "backup_path": str(bak_path),
+                            "mode_reset_at": dict(cfg.mode_reset_at),
+                            "account_prestige": cfg.account_prestige,
+                            "account_level": cfg.account_level,
+                        },
+                    )
+                    return
+
+                if path == "/api/cycles/undo":
+                    cfg = load_config()
+                    mode_target = str(req_obj.get("mode") or "").strip()
+                    if mode_target not in ("Regular", "PvpSeason"):
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {"error": "Debes indicar 'mode' valido: 'Regular' o 'PvpSeason'."},
+                        )
+                        return
+                    hist = list(cfg.mode_reset_history or [])
+                    resets = dict(cfg.mode_reset_at or {})
+                    prev_cutoff = ""
+                    removed = False
+                    for idx in range(len(hist) - 1, -1, -1):
+                        if str(hist[idx].get("mode") or "") == mode_target:
+                            prev_cutoff = str(hist[idx].get("previous_cutoff") or "")
+                            hist.pop(idx)
+                            removed = True
+                            break
+                    if not removed and mode_target not in resets:
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {"error": f"No hay ningun reset activo para deshacer en {mode_target}."},
+                        )
+                        return
+                    if prev_cutoff:
+                        resets[mode_target] = prev_cutoff
+                    else:
+                        resets.pop(mode_target, None)
+                    cfg.mode_reset_at = resets
+                    cfg.mode_reset_history = hist
+                    save_config(cfg)
+                    _sync_portable_pmc_profile(cfg, prefer_push=True)
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {
+                            "ok": True,
+                            "mode": mode_target,
+                            "restored_cutoff": prev_cutoff or None,
+                            "mode_reset_at": dict(cfg.mode_reset_at),
+                        },
+                    )
                     return
 
                 if path == "/api/account":
@@ -1705,6 +1893,7 @@ def create_http_server(
                             trusted_profiles=cfg.trusted_profiles,
                             ignored_profiles=cfg.ignored_profiles,
                             valid_quest_ids=valid_ids or None,
+                            mode_reset_at=cfg.mode_reset_at or None,
                         )
                         if publish:
                             _sync_portable_pmc_profile(cfg, access_token=access_tok, prefer_push=False)
@@ -1865,11 +2054,13 @@ def create_http_server(
                     try:
                         c = _load()
                         tmode = "PvpSeason" if gmode == "pvp-season" else "Regular"
+                        report["target_mode"] = tmode
                         curr_quests = c.list_quests(mode=tmode, limit=500)
                         diffs = compare_ocr_with_current_progress(report, curr_quests)
                         report["differences"] = diffs
                         report["differences_count"] = len(diffs)
                     except Exception:  # noqa: BLE001
+                        report["target_mode"] = "PvpSeason" if gmode == "pvp-season" else "Regular"
                         report["differences"] = []
                         report["differences_count"] = 0
                     self._send_json(HTTPStatus.OK, report)
@@ -1915,6 +2106,8 @@ def create_http_server(
                             updates=updates,
                             rich_catalog=rich,
                             dry_run=dry_run,
+                            cycle_cutoff=(cfg.mode_reset_at or {}).get(mode_req),
+                            mode_reset_at=cfg.mode_reset_at or None,
                         )
                         if not dry_run and summary_res.get("applied_count", 0) > 0:
                             tt_pushed = _maybe_auto_push_tarkovtracker(cfg)
@@ -1952,6 +2145,7 @@ def create_http_server(
                         mode=mode_req,
                         updates=updates,
                         dry_run=dry_run,
+                        cycle_cutoff=(cfg.mode_reset_at or {}).get(mode_req),
                     )
                     if not dry_run and summary_res["applied_count"] > 0:
                         try:

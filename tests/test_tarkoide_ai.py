@@ -26,6 +26,9 @@ from tarkoide_ai.config import (
 from tarkoide_ai.consolidator import TarkoideConsolidator
 from tarkoide_ai.desktop_app import (
     _bind_http_server_with_fallback,
+    _clear_runtime_instance,
+    _read_runtime_instance,
+    _write_runtime_instance,
     setup_diagnostic_logging,
 )
 from tarkoide_ai.google_cloud import (
@@ -2759,6 +2762,180 @@ class TestTarkoideAI(unittest.TestCase):
                 for h in list(dlog.handlers):
                     h.close()
                     dlog.removeHandler(h)
+                server.shutdown()
+                server.server_close()
+                if prev_env is None:
+                    os.environ.pop("TARKOIDE_APP_DATA", None)
+                else:
+                    os.environ["TARKOIDE_APP_DATA"] = prev_env
+
+
+    def test_wipe_prestige_cycles_strict_mode_isolation_ocr_post_wipe_and_single_instance(
+        self,
+    ) -> None:
+        import os
+
+        with tempfile.TemporaryDirectory() as td:
+            adir = Path(td) / "wipe_app"
+            cdir = Path(td) / "wipe_cache"
+            adir.mkdir()
+            cdir.mkdir()
+
+            q_reg = "1" * 24
+            q_szn = "2" * 24
+            (cdir / "tarkovdev_tasks_regular.json").write_text(
+                json.dumps({"schemaVersion": CATALOG_SCHEMA_VERSION, "tasks": {q_reg: {"id": q_reg, "name": "Debut", "trader": {"name": "Prapor"}}}}),
+                encoding="utf-8",
+            )
+            (cdir / "tarkovdev_tasks_pvp-season.json").write_text(
+                json.dumps({"schemaVersion": CATALOG_SCHEMA_VERSION, "tasks": {q_szn: {"id": q_szn, "name": "Shortage", "trader": {"name": "Therapist"}}}}),
+                encoding="utf-8",
+            )
+
+            # Seed 1 completed quest in Regular and 1 completed quest in PvpSeason (timestamped in the past)
+            apply_ocr_reconciliation_to_local_db(
+                mode="Regular",
+                updates=[{"quest_id": q_reg, "target_status": "Completada"}],
+                app_dir=adir,
+                timestamp_local="2026-12-01 10:00:00.000",
+            )
+            apply_ocr_reconciliation_to_local_db(
+                mode="PvpSeason",
+                updates=[{"quest_id": q_szn, "target_status": "Completada"}],
+                app_dir=adir,
+                timestamp_local="2026-12-01 10:00:00.000",
+            )
+            save_config(
+                TarkoideConfig(account_name="ThomasOscurov", account_level=30, account_prestige=0),
+                app_dir=adir,
+            )
+
+            # Single-instance runtime state file round-trip
+            _write_runtime_instance(port=8749, url="http://127.0.0.1:8749", app_dir=adir)
+            inst = _read_runtime_instance(app_dir=adir)
+            self.assertEqual(inst["port"], 8749)
+            _clear_runtime_instance(app_dir=adir)
+            self.assertIsNone(_read_runtime_instance(app_dir=adir))
+
+            prev_env = os.environ.get("TARKOIDE_APP_DATA")
+            os.environ["TARKOIDE_APP_DATA"] = str(adir)
+            server = create_http_server(host="127.0.0.1", port=0, cache_dir=cdir)
+            port = server.server_address[1]
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                base = f"http://127.0.0.1:{port}"
+
+                def _get(p: str) -> dict:
+                    with urllib.request.urlopen(base + p, timeout=5) as r:
+                        return json.loads(r.read().decode("utf-8"))
+
+                def _post(p: str, payload: dict) -> dict:
+                    req = urllib.request.Request(
+                        base + p,
+                        data=json.dumps(payload).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=5) as r:
+                        return json.loads(r.read().decode("utf-8"))
+
+                # UI includes OCR mode guard & Wipe/Prestige buttons
+                html = urllib.request.urlopen(base + "/", timeout=5).read().decode("utf-8")
+                for marker in (
+                    'id="ocrModeSelect"',
+                    'id="btnResetWipeSeasonal"',
+                    'id="btnResetPrestigeRegular"',
+                    'id="btnUndoPvpSeason"',
+                    'id="btnUndoRegular"',
+                    "_lastOcrMode",
+                ):
+                    self.assertIn(marker, html)
+
+                # 1. Wipe Seasonal (PvpSeason ONLY!)
+                w_res = _post(
+                    "/api/cycles/reset",
+                    {"mode": "PvpSeason", "reason": "wipe", "cutoff": "2026-12-20 00:00:00.000"},
+                )
+                self.assertTrue(w_res["ok"])
+                self.assertTrue(Path(w_res["backup_path"]).is_file())
+
+                cyc1 = _get("/api/cycles/status")
+                # PvpSeason cleanly reset (0 completed, 1 archived); Regular 100% UNTOUCHED (1 completed, 0 archived)!
+                self.assertEqual(cyc1["modes"]["PvpSeason"]["completed_quests"], 0)
+                self.assertEqual(cyc1["modes"]["PvpSeason"]["archived_events"], 1)
+                self.assertEqual(cyc1["modes"]["Regular"]["completed_quests"], 1)
+                self.assertEqual(cyc1["modes"]["Regular"]["archived_events"], 0)
+
+                # 2. Re-applying the SAME quest (q_szn) in PvpSeason AFTER wipe MUST succeed (no EventoID collision!)
+                post_wipe_ocr = _post(
+                    "/api/actions/ocr-apply",
+                    {"mode": "PvpSeason", "updates": [{"quest_id": q_szn, "target_status": "Completada"}]},
+                )
+                self.assertEqual(post_wipe_ocr["applied_count"], 1)
+                cyc2 = _get("/api/cycles/status")
+                self.assertEqual(cyc2["modes"]["PvpSeason"]["completed_quests"], 1)
+
+                # 3. Prestige Permanente (Regular ONLY!) bumps prestige 0->1, level->1, keeps PvpSeason untouched!
+                p_res = _post(
+                    "/api/cycles/reset",
+                    {
+                        "mode": "Regular",
+                        "reason": "prestige",
+                        "cutoff": "2026-12-25 00:00:00.000",
+                        "increment_prestige": True,
+                        "reset_level": True,
+                    },
+                )
+                self.assertEqual(p_res["account_prestige"], 1)
+                self.assertEqual(p_res["account_level"], 1)
+                cyc3 = _get("/api/cycles/status")
+                self.assertEqual(cyc3["modes"]["Regular"]["completed_quests"], 0)
+                self.assertEqual(cyc3["modes"]["Regular"]["archived_events"], 1)
+                self.assertEqual(cyc3["modes"]["PvpSeason"]["completed_quests"], 1)
+
+                # 4. Undo Regular prestige reset restores 100% of Regular quests immediately!
+                u_res = _post("/api/cycles/undo", {"mode": "Regular"})
+                self.assertTrue(u_res["ok"])
+                cyc4 = _get("/api/cycles/status")
+                self.assertEqual(cyc4["modes"]["Regular"]["completed_quests"], 1)
+                self.assertEqual(cyc4["modes"]["Regular"]["archived_events"], 0)
+
+                # 5. Export backup preserves ModeResetAt & T2_Perfil sheet round-trips mode_reset_at!
+                bak = _get("/api/backup/export")
+                self.assertEqual(bak["ModeResetAt"].get("PvpSeason"), "2026-12-20 00:00:00.000")
+
+                perfil_rows: list = []
+
+                def fake_sheet_api(url: str, access_token: str = "", method: str = "GET", body=None):
+                    u = urllib.parse.unquote(url)
+                    if "fields=sheets.properties.title" in u:
+                        return {"sheets": [{"properties": {"title": "T2_Perfil"}}]}
+                    if "T2_Perfil!A1:C" in u and method == "PUT":
+                        perfil_rows.clear()
+                        perfil_rows.extend((body or {}).get("values") or [])
+                        return {"updatedRows": len(perfil_rows)}
+                    if "T2_Perfil!A2:C20" in u and method == "GET":
+                        return {"values": perfil_rows[1:] if len(perfil_rows) > 1 else []}
+                    return {}
+
+                write_account_profile_to_sheet(
+                    access_token="tok",
+                    spreadsheet_id="sid",
+                    name="ThomasOscurov",
+                    level=1,
+                    prestige=1,
+                    faction="USEC",
+                    api_fn=fake_sheet_api,
+                    mode_reset_at={"PvpSeason": "2026-12-20 00:00:00.000"},
+                )
+                rprof = read_account_profile_from_sheet(
+                    access_token="tok", spreadsheet_id="sid", api_fn=fake_sheet_api
+                )
+                self.assertEqual(
+                    rprof.get("mode_reset_at"),
+                    {"PvpSeason": "2026-12-20 00:00:00.000"},
+                )
+            finally:
                 server.shutdown()
                 server.server_close()
                 if prev_env is None:

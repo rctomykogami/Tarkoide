@@ -17,6 +17,7 @@ Supports three execution modes from a single `Tarkoide.exe` binary (no Python ne
 from __future__ import annotations
 
 import ctypes
+import json
 import logging
 from logging.handlers import RotatingFileHandler
 import os
@@ -209,6 +210,94 @@ def set_windows_startup(enabled: bool) -> bool:
     return is_windows_startup_enabled()
 
 
+def _runtime_instance_path(app_dir: Optional[Path] = None) -> Path:
+    return (app_dir or default_app_data_dir()) / "runtime_instance.json"
+
+
+def _write_runtime_instance(port: int, url: str, app_dir: Optional[Path] = None) -> None:
+    p = _runtime_instance_path(app_dir)
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(
+            json.dumps({"pid": os.getpid(), "port": int(port), "url": url}),
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+
+
+def _read_runtime_instance(app_dir: Optional[Path] = None) -> Optional[Dict[str, object]]:
+    p = _runtime_instance_path(app_dir)
+    if not p.is_file():
+        return None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _clear_runtime_instance(app_dir: Optional[Path] = None) -> None:
+    p = _runtime_instance_path(app_dir)
+    try:
+        if p.is_file():
+            p.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def focus_existing_tarkoide_window(title_prefix: str = "TARKOIDE ") -> bool:
+    """Locate an already open/minimized TARKOIDE window on Windows and bring it to front."""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes.wintypes as wt
+
+        user32 = ctypes.windll.user32
+        found_hwnds: List[int] = []
+        enum_proc_type = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+
+        def _cb(hwnd, _lparam):
+            if not (user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd)):
+                return True
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buf, length + 1)
+            title = buf.value or ""
+            if title.startswith(title_prefix) and "Asistente" in title:
+                found_hwnds.append(int(hwnd))
+                return False
+            return True
+
+        user32.EnumWindows(enum_proc_type(_cb), 0)
+        if not found_hwnds:
+            return False
+
+        hwnd = found_hwnds[0]
+        SW_RESTORE = 9
+        SW_SHOW = 5
+        HWND_TOPMOST = -1
+        HWND_NOTOPMOST = -2
+        SWP_NOMOVE = 0x0002
+        SWP_NOSIZE = 0x0001
+        SWP_SHOWWINDOW = 0x0040
+
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, SW_RESTORE)
+        else:
+            user32.ShowWindow(hwnd, SW_SHOW)
+        # Brief topmost toggle bypasses Windows foreground lock cleanly without leaving window stuck topmost
+        user32.SetWindowPos(hwnd, wt.HWND(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW)
+        user32.SetWindowPos(hwnd, wt.HWND(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW)
+        user32.BringWindowToTop(hwnd)
+        user32.SetForegroundWindow(hwnd)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def open_desktop_window(url: str) -> Optional[subprocess.Popen]:
     """Open TARKOIDE Desktop UI in a compact native Edge app window with its own profile."""
     from .config import default_app_data_dir
@@ -336,9 +425,16 @@ def run_desktop_tray_app(
 
     mutex = _acquire_single_instance_mutex()
     if mutex is None:
-        # Already running — simply open/focus the Desktop window!
+        # Already running — bring existing TARKOIDE window to foreground (ZERO duplicate windows!)
         if not minimized:
-            open_desktop_window(f"http://127.0.0.1:{preferred_port}")
+            if not focus_existing_tarkoide_window():
+                live_inst = _read_runtime_instance()
+                live_url = (
+                    str(live_inst.get("url") or "")
+                    if isinstance(live_inst, dict)
+                    else ""
+                ) or f"http://127.0.0.1:{preferred_port}"
+                open_desktop_window(live_url)
         return 0
 
     stop_event = threading.Event()
@@ -382,6 +478,7 @@ def run_desktop_tray_app(
         return 1
 
     url = f"http://127.0.0.1:{port}"
+    _write_runtime_instance(port=port, url=url)
     _LOGGER.info(
         "Iniciando %s v%s en %s (backend=%s, tray=%s)",
         APP_NAME,
@@ -446,6 +543,7 @@ def run_desktop_tray_app(
                         trusted_profiles=live_cfg.trusted_profiles,
                         ignored_profiles=live_cfg.ignored_profiles,
                         valid_quest_ids=valid_ids or None,
+                        mode_reset_at=live_cfg.mode_reset_at or None,
                     )
                     if gres.get("events_appended", 0) > 0:
                         _LOGGER.info(
@@ -501,7 +599,8 @@ def run_desktop_tray_app(
             import pystray
 
             def _on_open(icon, item) -> None:
-                open_desktop_window(url)
+                if not focus_existing_tarkoide_window():
+                    open_desktop_window(url)
 
             def _on_sync(icon, item) -> None:
                 def _do() -> None:
@@ -563,6 +662,7 @@ def run_desktop_tray_app(
         stop_event.set()
         httpd.shutdown()
         httpd.server_close()
+        _clear_runtime_instance()
         _release_mutex(mutex)
 
     return 0

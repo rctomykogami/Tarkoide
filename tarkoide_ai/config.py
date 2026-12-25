@@ -64,7 +64,9 @@ class TarkoideConfig:
     tarkovtracker_auto_push: bool = False
     trusted_profiles: Dict[str, str] = field(default_factory=dict)  # {huella: mode} authorized by user
     ignored_profiles: List[str] = field(default_factory=list)  # foreign huellas acknowledged & silenced
-    minimize_to_tray: bool = False  # False while developing (closing X exits cleanly); flip True for final release
+    mode_reset_at: Dict[str, str] = field(default_factory=dict)  # {"Regular": "YYYY-MM-DD HH:MM:SS", "PvpSeason": ...}
+    mode_reset_history: List[Dict[str, str]] = field(default_factory=list)  # non-destructive undo/audit trail
+    minimize_to_tray: bool = False  # False while developing (closing X exits cleanly); user-configurable in UI
 
 
 def config_file_path(app_dir: Optional[Path] = None) -> Path:

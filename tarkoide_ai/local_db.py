@@ -317,6 +317,7 @@ def apply_ocr_reconciliation_to_local_db(
     app_dir: Optional[Path] = None,
     dry_run: bool = False,
     timestamp_local: Optional[str] = None,
+    cycle_cutoff: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Apply verified OCR or TarkovTracker quest updates additively into `local_db.json`."""
     if mode not in ("Regular", "PvpSeason"):
@@ -335,8 +336,14 @@ def apply_ocr_reconciliation_to_local_db(
     else:
         perfil = sha256_bytes(f"local-only|{mode}".encode("utf-8"))
 
+    cut_clean = str(cycle_cutoff or "").strip()
+    active_mode_events = (
+        [e for e in mode_events if str(e.get("FechaLog") or "") >= cut_clean]
+        if cut_clean
+        else mode_events
+    )
     latest_tipo_by_quest: Dict[str, int] = {
-        str(ev["MisionID"]): int(ev["Tipo"]) for ev in mode_events
+        str(ev["MisionID"]): int(ev["Tipo"]) for ev in active_mode_events
     }
     existing_ids = {str(e["EventoID"]) for e in base_events if e.get("EventoID")}
     now_local = timestamp_local or time.strftime("%Y-%m-%d %H:%M:%S.000")
@@ -364,7 +371,12 @@ def apply_ocr_reconciliation_to_local_db(
             continue
         seen_req.add((qid, tipo))
 
-        eid = sha256_bytes(f"ocr-reconcile|{mode}|{perfil}|{qid}|{tipo}".encode("utf-8"))
+        eid_seed = (
+            f"ocr-reconcile|{mode}|{perfil}|{qid}|{tipo}|{cut_clean}"
+            if cut_clean
+            else f"ocr-reconcile|{mode}|{perfil}|{qid}|{tipo}"
+        )
+        eid = sha256_bytes(eid_seed.encode("utf-8"))
         if eid in existing_ids:
             skipped += 1
             continue
@@ -411,6 +423,7 @@ def export_local_db_backup(
     app_dir: Optional[Path] = None,
     profile: Optional[Dict[str, Any]] = None,
     fallback_events: Optional[List[Dict[str, Any]]] = None,
+    mode_reset_at: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """Build a self-contained portable JSON backup document for sharing or migrating across PCs."""
     snap = load_local_db_snapshot(app_dir, create_empty_fallback=False)
@@ -424,6 +437,7 @@ def export_local_db_backup(
         "TotalEventos": len(events),
         "BackupSHA256": sha256_bytes(canonical),
         "PerfilPMC": dict(profile or {}),
+        "ModeResetAt": dict(mode_reset_at or {}),
         "Eventos": events,
     }
 
@@ -472,6 +486,15 @@ def import_local_db_backup(
         if isinstance(backup_doc.get("PerfilPMC"), dict)
         else {}
     )
+    restored_resets = (
+        {
+            str(k): str(v).strip()
+            for k, v in backup_doc["ModeResetAt"].items()
+            if k in ("Regular", "PvpSeason") and str(v or "").strip()
+        }
+        if isinstance(backup_doc.get("ModeResetAt"), dict)
+        else {}
+    )
     return {
         "imported_count": len(imported),
         "duplicates_skipped": skipped,
@@ -479,5 +502,6 @@ def import_local_db_backup(
         "total_events_after": len(combined_events),
         "local_db_path": str(local_db_file_path(app_dir)),
         "restored_profile": restored_profile,
+        "restored_mode_reset_at": restored_resets,
         "dry_run": dry_run,
     }
