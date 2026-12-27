@@ -390,6 +390,7 @@
     <button data-tab="ocr">Escáner OCR</button>
     <button data-tab="ia">Conectar IA & Google</button>
     <button data-tab="apps">Vincular Apps</button>
+    <button data-tab="config">Configuración</button>
   </nav>
 
   <main>
@@ -611,119 +612,70 @@
         </div>
 
         <div class="card">
-          <h2>Almacenamiento, Respaldos y Nube (Opcional)</h2>
-          <div class="map-block" id="cloudSimpleSummary" style="font-size:13px;">
-            Verificando modo de almacenamiento...
-          </div>
-          <div class="map-block" style="margin-top:10px;">
-            <div style="font-size:12px; font-weight:600; color:var(--sand); margin-bottom:6px;">Respaldo portable (.json) — ideal para cambiar de PC sin Google</div>
-            <div style="font-size:12px; color:var(--muted); margin-bottom:8px;">
-              Exportá tu historial completo en un solo archivo <code>.json</code> o importá un respaldo previo (siempre aditivo, sin duplicados).
+          <h2>Google Sheets &amp; Drive (Opcional)</h2>
+          <p style="color:var(--muted); margin-top:0; font-size:12px;">
+            Solo si querés tu propia planilla en Google Sheets y <code>TARKOIDE_Estado_IA.md</code> en tu Drive. Si preferís no usar Google, TARKOIDE ya funciona 100 % completo en <b>Modo Local autónomo</b> o con <b>TarkovTracker</b> (pestaña <i>Vincular Apps</i>).
+          </p>
+          <div class="map-block">
+            <div class="row" style="justify-content:space-between;margin-bottom:4px;">
+              <b>Paso 1 · Autorizar tu cuenta de Google</b>
+              <span class="tag" id="stepGoogleAuthBadge">Pendiente</span>
+            </div>
+            <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">
+              Abre la página oficial de Google en tu navegador para que <b>elijas qué cuenta de Google vincular</b>. TARKOIDE solo puede ver y crear sus propios archivos, nunca todo tu Drive.
             </div>
             <div class="row" style="margin:0;">
-              <a class="tag ok" href="/api/backup/export" style="padding:7px 11px;">Exportar respaldo (.json)</a>
-              <button id="btnImportBackup">Importar respaldo (.json)</button>
-              <button id="btnSwitchLocal" style="display:none;">Volver a Modo Local autónomo</button>
+              <button class="primary" id="btnGoogleLogin">1. Iniciar sesión con Google</button>
+              <button type="button" id="btnGoogleLogout" style="display:none;">Cerrar sesión de Google</button>
             </div>
-          </div>
-          <div class="row" style="margin-top:12px; margin-bottom:6px;">
-            <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
-              <input type="checkbox" id="chkStartup" /> Abrir TARKOIDE automáticamente al prender Windows (en la bandeja)
-            </label>
-          </div>
-          <div class="row" style="margin-top:4px;">
-            <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
-              <input type="checkbox" id="chkMinimizeToTray" /> Minimizar a la bandeja al cerrar la ventana <span style="font-size:11px; color:var(--muted);">(aplica al reiniciar)</span>
-            </label>
-          </div>
-          <div class="field" style="margin-top:10px;">
-            <label>Carpeta de logs de Tarkov (dejar vacío para detectar sola)</label>
-            <div class="row" style="margin:0; gap:8px;">
-              <input id="cfgLogsDir" style="flex:1;" autocomplete="off" spellcheck="false" placeholder="Autodetectado automáticamente" />
-              <button type="button" id="btnPickLogsDir">Elegir carpeta</button>
-            </div>
-          </div>
-          <div class="row">
-            <button class="primary" id="btnSaveCfg">Guardar cambios</button>
-          </div>
-          <div id="cfgStatus" style="font-size:12px; color:var(--muted); margin-bottom:10px;"></div>
-
-          <div class="map-block" style="margin-top:10px;">
-            <div class="row" style="justify-content:space-between; margin-bottom:6px;">
-              <b style="font-size:12px; color:var(--sand);">Catálogo de misiones y diagnóstico</b>
-              <span class="tag" id="catalogFreshnessBadge">Verificando...</span>
-            </div>
-            <div style="font-size:12px; color:var(--muted); margin-bottom:8px;">
-              Si BSG publica un parche de Tarkov, podés forzar la actualización del catálogo oficial en 1 clic o abrir tus archivos locales de diagnóstico.
-            </div>
-            <div class="row" style="margin:0; gap:8px;">
-              <button type="button" id="btnRefreshCatalog">Actualizar catálogo de misiones</button>
-              <button type="button" id="btnOpenDataDir">Abrir carpeta de datos</button>
-              <button type="button" id="btnOpenLog">Ver log de diagnóstico</button>
+            <div id="devOAuthNotice" style="display:none; margin-top:8px; font-size:11px; color:var(--muted);">
+              <span>Configuración única de desarrollador pendiente:</span>
+              <button id="btnImportOAuthJson" style="margin-left:6px; padding:4px 8px; font-size:11px;">Cargar oauth_client.json</button>
             </div>
           </div>
 
-          <details style="margin-top:10px; border-top:1px solid var(--border); padding-top:10px;">
-            <summary style="cursor:pointer; color:var(--sand); font-size:13px; font-weight:600;">Vía avanzada (100 % opcional): conectar Google Sheets / Drive directo</summary>
-            <p style="color:var(--muted); font-size:12px; margin:8px 0 10px;">
-              Solo si querés tu propia planilla en Google Sheets y <code>TARKOIDE_Estado_IA.md</code> en tu Drive. Si preferís no usar Google, TARKOIDE ya funciona completo en <b>Modo Local autónomo</b> o con <b>TarkovTracker</b> (pestaña <i>Vincular Apps</i>).
-            </p>
-            <div class="map-block">
-              <div class="row" style="justify-content:space-between;margin-bottom:4px;">
-                <b>Paso 1 · Autorizar tu cuenta de Google</b>
-                <span class="tag" id="stepGoogleAuthBadge">Pendiente</span>
-              </div>
-              <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">
-                Abre la página oficial de Google en tu navegador para que <b>elijas qué cuenta de Google vincular</b>. TARKOIDE solo puede ver y crear sus propios archivos, nunca todo tu Drive.
-              </div>
-              <div class="row" style="margin:0;">
-                <button class="primary" id="btnGoogleLogin">1. Iniciar sesión con Google</button>
-                <button type="button" id="btnGoogleLogout" style="display:none;">Cerrar sesión de Google</button>
-              </div>
-              <div id="devOAuthNotice" style="display:none; margin-top:8px; font-size:11px; color:var(--muted);">
-                <span>Configuración única de desarrollador pendiente:</span>
-                <button id="btnImportOAuthJson" style="margin-left:6px; padding:4px 8px; font-size:11px;">Cargar oauth_client.json</button>
-              </div>
+          <div class="map-block">
+            <div class="row" style="justify-content:space-between;margin-bottom:4px;">
+              <b>Paso 2 · Crear o vincular tu planilla "Tarkoide"</b>
+              <span class="tag" id="stepGoogleSheetBadge">Pendiente</span>
             </div>
+            <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">
+              Busca si ya tenés una planilla de otra PC; si sos nuevo, TARKOIDE la crea automáticamente con todas sus pestañas limpias (<code>T2_Eventos</code>, <code>T2_VistaIA</code>, etc.).
+            </div>
+            <div class="field" style="margin-bottom:8px;">
+              <label>ID de planilla existente (dejar vacío para buscar o crear sola)</label>
+              <input id="cfgSheetId" autocomplete="off" spellcheck="false" placeholder="Opcional" />
+            </div>
+            <button id="btnGoogleSheet">2. Buscar o crear planilla sola</button>
+          </div>
 
-            <div class="map-block">
-              <div class="row" style="justify-content:space-between;margin-bottom:4px;">
-                <b>Paso 2 · Crear o vincular tu planilla "Tarkoide"</b>
-                <span class="tag" id="stepGoogleSheetBadge">Pendiente</span>
-              </div>
-              <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">
-                Busca si ya tenés una planilla de otra PC; si sos nuevo, TARKOIDE la crea automáticamente con todas sus pestañas limpias (<code>T2_Eventos</code>, <code>T2_VistaIA</code>, etc.).
-              </div>
-              <div class="field" style="margin-bottom:8px;">
-                <label>ID de planilla existente (dejar vacío para buscar o crear sola)</label>
-                <input id="cfgSheetId" autocomplete="off" spellcheck="false" placeholder="Opcional" />
-              </div>
-              <button id="btnGoogleSheet">2. Buscar o crear planilla sola</button>
+          <div class="map-block">
+            <div class="row" style="justify-content:space-between;margin-bottom:4px;">
+              <b>Paso 3 · Primera sincronización directa</b>
+              <span class="tag" id="stepGoogleSyncBadge">Listo tras Paso 2</span>
             </div>
+            <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">
+              Sube tus misiones a <code>T2_Eventos</code>, genera <code>T2_VistaIA</code> y sube <code>TARKOIDE_Estado_IA.md</code> a Drive. Luego queda 100% automático al abrir TARKOIDE.
+            </div>
+            <div class="field" style="margin-bottom:8px;">
+              <label>Modo de almacenamiento / sincronización activo</label>
+              <select id="cfgBackend">
+                <option value="local">Modo Local autónomo (recomendado · sin Google)</option>
+                <option value="google_oauth">Conexión directa con Google API (sin Drive Desktop)</option>
+                <option value="tarkoide_sync">Automático con Google Drive instalado (TarkoideSync)</option>
+              </select>
+            </div>
+            <div class="row">
+              <button class="primary" id="btnGoogleDirectSync">3. Sincronizar directo ahora</button>
+              <a class="tag ok" id="linkOpenGoogleSheet" href="#" target="_blank" style="display:none; padding:7px 11px;">Abrir planilla en Google Sheets</a>
+            </div>
+            <div id="stepGoogleSyncResult" style="font-size:12px; color:var(--green); margin-top:6px;"></div>
+          </div>
 
-            <div class="map-block">
-              <div class="row" style="justify-content:space-between;margin-bottom:4px;">
-                <b>Paso 3 · Primera sincronización directa</b>
-                <span class="tag" id="stepGoogleSyncBadge">Listo tras Paso 2</span>
-              </div>
-              <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">
-                Sube tus misiones a <code>T2_Eventos</code>, genera <code>T2_VistaIA</code> y sube <code>TARKOIDE_Estado_IA.md</code> a Drive. Luego queda 100% automático al abrir TARKOIDE.
-              </div>
-              <div class="field" style="margin-bottom:8px;">
-                <label>Modo de almacenamiento / sincronización activo</label>
-                <select id="cfgBackend">
-                  <option value="local">Modo Local autónomo (recomendado · sin Google)</option>
-                  <option value="google_oauth">Conexión directa con Google API (sin Drive Desktop)</option>
-                  <option value="tarkoide_sync">Automático con Google Drive instalado (TarkoideSync)</option>
-                </select>
-              </div>
-              <div class="row">
-                <button class="primary" id="btnGoogleDirectSync">3. Sincronizar directo ahora</button>
-                <a class="tag ok" id="linkOpenGoogleSheet" href="#" target="_blank" style="display:none; padding:7px 11px;">Abrir planilla en Google Sheets</a>
-              </div>
-              <div id="stepGoogleSyncResult" style="font-size:12px; color:var(--green); margin-top:6px;"></div>
-            </div>
-          </details>
+          <div class="row" style="justify-content:space-between; margin-top:12px; margin-bottom:0; padding-top:10px; border-top:1px solid var(--border); font-size:12px; color:var(--muted);">
+            <span>¿Buscás respaldos <code>.json</code>, logs de Tarkov, bandeja o Wipe/Prestigio?</span>
+            <button type="button" onclick="switchTab('config')">Abrir Configuración</button>
+          </div>
         </div>
       </div>
     </section>
@@ -817,6 +769,111 @@
           </div>
         </div>
       </div>
+    </section>
+
+    <!-- CONFIGURACION -->
+    <section id="tab-config" class="tab">
+      <div class="grid-2">
+        <div class="card">
+          <h2>General, Windows y Escaneo</h2>
+          <p style="color:var(--muted); margin-top:0; font-size:12px;">
+            Ajustá cómo inicia TARKOIDE en Windows, cada cuánto lee los logs de Escape from Tarkov y el idioma del escáner OCR.
+          </p>
+          <div class="field">
+            <label>Modo predeterminado al abrir TARKOIDE</label>
+            <select id="cfgDefaultMode">
+              <option value="Regular">Regular (Permanente)</option>
+              <option value="PvpSeason">PvpSeason (Seasonal)</option>
+            </select>
+          </div>
+          <div class="row" style="margin-top:8px; margin-bottom:6px;">
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+              <input type="checkbox" id="chkStartup" /> Abrir TARKOIDE automáticamente al prender Windows (en la bandeja)
+            </label>
+          </div>
+          <div class="row" style="margin-top:4px; margin-bottom:6px;">
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+              <input type="checkbox" id="chkMinimizeToTray" /> Minimizar a la bandeja al cerrar la ventana <span style="font-size:11px; color:var(--muted);">(aplica al reiniciar)</span>
+            </label>
+          </div>
+          <div class="row" style="margin-top:4px; margin-bottom:10px;">
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+              <input type="checkbox" id="chkAutoPublishSync" /> Sincronizar automáticamente en segundo plano al detectar logs nuevos
+            </label>
+          </div>
+          <div class="grid-2" style="gap:10px; margin-bottom:0;">
+            <div class="field" style="min-width:160px;">
+              <label>Frecuencia del watcher en segundo plano</label>
+              <select id="cfgWatchInterval">
+                <option value="15">Cada 15 seg (rápido)</option>
+                <option value="30">Cada 30 seg (recomendado)</option>
+                <option value="60">Cada 60 seg</option>
+                <option value="120">Cada 120 seg (ahorro)</option>
+              </select>
+            </div>
+            <div class="field" style="min-width:160px;">
+              <label>Idioma del juego (Escáner OCR)</label>
+              <select id="cfgOcrLang">
+                <option value="en">Inglés (en · recomendado)</option>
+                <option value="es">Español (es)</option>
+                <option value="ru">Ruso (ru)</option>
+              </select>
+            </div>
+          </div>
+          <div class="field" style="margin-top:4px;">
+            <label>Carpeta de logs de Tarkov (dejar vacío para autodetectar)</label>
+            <div class="row" style="margin:0; gap:8px;">
+              <input id="cfgLogsDir" style="flex:1;" autocomplete="off" spellcheck="false" placeholder="Autodetectado automáticamente" />
+              <button type="button" id="btnPickLogsDir">Elegir carpeta</button>
+            </div>
+          </div>
+          <div class="row" style="margin-top:8px;">
+            <button class="primary" id="btnSaveCfg">Guardar configuración</button>
+          </div>
+          <div id="cfgStatus" style="font-size:12px; color:var(--muted);"></div>
+        </div>
+
+        <div class="card">
+          <h2>Almacenamiento, Respaldos y Diagnóstico</h2>
+          <div class="map-block" id="cloudSimpleSummary" style="font-size:13px;">
+            Verificando modo de almacenamiento...
+          </div>
+          <div class="map-block" style="margin-top:10px;">
+            <div style="font-size:12px; font-weight:600; color:var(--sand); margin-bottom:6px;">Respaldo portable (.json) — ideal para cambiar de PC sin Google</div>
+            <div style="font-size:12px; color:var(--muted); margin-bottom:8px;">
+              Exportá tu historial completo en un solo archivo <code>.json</code> o importá un respaldo previo (siempre aditivo, sin duplicados).
+            </div>
+            <div class="row" style="margin:0;">
+              <a class="tag ok" href="/api/backup/export" style="padding:7px 11px;">Exportar respaldo (.json)</a>
+              <button id="btnImportBackup">Importar respaldo (.json)</button>
+              <button id="btnSwitchLocal" style="display:none;">Volver a Modo Local autónomo</button>
+            </div>
+          </div>
+          <div class="map-block" style="margin-top:10px;">
+            <div class="row" style="justify-content:space-between; margin-bottom:6px;">
+              <b style="font-size:12px; color:var(--sand);">Catálogo de misiones y actualizaciones</b>
+              <span class="tag" id="catalogFreshnessBadge">Verificando...</span>
+            </div>
+            <div style="font-size:12px; color:var(--muted); margin-bottom:8px;">
+              Si BSG publica un parche de Tarkov, podés forzar la actualización del catálogo oficial (<code>tarkov.dev</code>) o verificar si hay una versión más nueva de TARKOIDE.
+            </div>
+            <div class="row" style="margin:0; gap:8px;">
+              <button type="button" id="btnRefreshCatalog">Actualizar catálogo de misiones</button>
+              <button type="button" id="btnCheckUpdatesNow">Buscar actualizaciones</button>
+            </div>
+          </div>
+          <div class="map-block" style="margin-top:10px; margin-bottom:0;">
+            <div style="font-size:12px; font-weight:600; color:var(--sand); margin-bottom:6px;">Diagnóstico local</div>
+            <div style="font-size:12px; color:var(--muted); margin-bottom:8px;">
+              Abrí tu carpeta de datos/respaldos (<code>TarkoideData</code> o <code>%APPDATA%</code>) o el archivo <code>tarkoide.log</code> si necesitás revisar algún problema.
+            </div>
+            <div class="row" style="margin:0; gap:8px;">
+              <button type="button" id="btnOpenDataDir">Abrir carpeta de datos</button>
+              <button type="button" id="btnOpenLog">Ver log de diagnóstico</button>
+            </div>
+          </div>
+        </div>
+      </div>
 
       <div class="card" style="margin-top:16px;">
         <div class="row" style="justify-content:space-between; margin-bottom:6px;">
@@ -833,6 +890,15 @@
               <span class="tag" id="cycleBadgePvpSeason">Verificando...</span>
             </div>
             <div id="cycleDescPvpSeason" style="font-size:12px; color:var(--muted); margin-bottom:10px;">Cargando estado del ciclo Seasonal...</div>
+            <details style="margin-bottom:10px;">
+              <summary style="cursor:pointer; color:var(--muted); font-size:11px;">Usar fecha/hora de corte personalizada (opcional · por defecto: ahora)</summary>
+              <div style="margin-top:6px;">
+                <input type="datetime-local" id="cutoffPvpSeason" style="width:100%; max-width:250px;" />
+                <div style="font-size:11px; color:var(--muted); margin-top:4px;">
+                  Útil si arrancaste el wipe antes de tocar el botón y querés incluir las misiones que aceptaste en los logs desde esa hora.
+                </div>
+              </div>
+            </details>
             <div class="row" style="margin:0;">
               <button class="primary" id="btnResetWipeSeasonal">Nuevo Wipe Seasonal (reiniciar PvpSeason)</button>
               <button type="button" id="btnUndoPvpSeason" style="display:none;">Deshacer reset</button>
@@ -844,6 +910,15 @@
               <span class="tag" id="cycleBadgeRegular">Verificando...</span>
             </div>
             <div id="cycleDescRegular" style="font-size:12px; color:var(--muted); margin-bottom:10px;">Cargando estado del ciclo Permanente...</div>
+            <details style="margin-bottom:10px;">
+              <summary style="cursor:pointer; color:var(--muted); font-size:11px;">Usar fecha/hora de corte personalizada (opcional · por defecto: ahora)</summary>
+              <div style="margin-top:6px;">
+                <input type="datetime-local" id="cutoffRegular" style="width:100%; max-width:250px;" />
+                <div style="font-size:11px; color:var(--muted); margin-top:4px;">
+                  Dejalo vacío para cortar desde este instante. Si ya prestigiaste antes, elegí la fecha/hora exacta del prestigio.
+                </div>
+              </div>
+            </details>
             <div class="row" style="margin:0;">
               <button class="primary" id="btnResetPrestigeRegular">Prestigio Permanente (reiniciar Regular)</button>
               <button type="button" id="btnUndoRegular" style="display:none;">Deshacer reset</button>
@@ -1895,7 +1970,7 @@
             <span class="tag ok">${esc(storageBadgeTxt)}</span>
           </div>
           <div style="font-size:12px;color:var(--muted);">${esc(storageDesc)}</div>
-          ${sm === 'local' ? '<button style="margin-top:8px;" onclick="switchTab(\'ia\')">Respaldo / Google (opcional)</button>' : ''}
+          ${sm === 'local' ? '<button style="margin-top:8px;" onclick="switchTab(\'config\')">Respaldos y Configuración</button>' : ''}
         </div>
         <div class="map-block" style="margin:0;">
           <div class="row" style="justify-content:space-between;margin-bottom:4px;">
@@ -2289,12 +2364,28 @@
             document.getElementById('modeSelect').value = cfg.default_mode;
             const ocrMs = document.getElementById('ocrModeSelect');
             if (ocrMs) ocrMs.value = cfg.default_mode;
+            const cfgDm = document.getElementById('cfgDefaultMode');
+            if (cfgDm) cfgDm.value = cfg.default_mode;
           }
           document.getElementById('cfgBackend').value = cfg.sync_backend || 'local';
           document.getElementById('cfgSheetId').value = cfg.spreadsheet_id || '';
           document.getElementById('cfgLogsDir').value = cfg.logs_dir || '';
           const chkTray = document.getElementById('chkMinimizeToTray');
           if (chkTray) chkTray.checked = Boolean(cfg.minimize_to_tray);
+          const chkAutoPub = document.getElementById('chkAutoPublishSync');
+          if (chkAutoPub) chkAutoPub.checked = cfg.auto_publish_sync !== false;
+          const selInt = document.getElementById('cfgWatchInterval');
+          if (selInt) {
+            const iv = String(cfg.watch_interval_seconds || 30);
+            if ([...selInt.options].some(o => o.value === iv)) selInt.value = iv;
+            else selInt.value = '30';
+          }
+          const selLang = document.getElementById('cfgOcrLang');
+          if (selLang) {
+            const lg = String(cfg.ocr_language || 'en');
+            if ([...selLang.options].some(o => o.value === lg)) selLang.value = lg;
+            else selLang.value = 'en';
+          }
         }
 
         const stdioSnippet = JSON.stringify({
@@ -2463,12 +2554,16 @@
 
     document.getElementById('btnSaveCfg').addEventListener('click', async () => {
       try {
+        const chosenDefMode = document.getElementById('cfgDefaultMode')?.value || state.mode;
         const body = {
-          default_mode: state.mode,
+          default_mode: chosenDefMode,
           sync_backend: document.getElementById('cfgBackend').value,
           spreadsheet_id: document.getElementById('cfgSheetId').value.trim(),
           logs_dir: document.getElementById('cfgLogsDir').value.trim(),
-          minimize_to_tray: Boolean(document.getElementById('chkMinimizeToTray')?.checked)
+          minimize_to_tray: Boolean(document.getElementById('chkMinimizeToTray')?.checked),
+          auto_publish_sync: Boolean(document.getElementById('chkAutoPublishSync')?.checked),
+          watch_interval_seconds: Number(document.getElementById('cfgWatchInterval')?.value || 30),
+          ocr_language: document.getElementById('cfgOcrLang')?.value || 'en'
         };
         await api('/api/config', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
         document.getElementById('cfgStatus').textContent = 'Configuración guardada correctamente.';
@@ -2548,6 +2643,26 @@
         await api('/api/app/open-log', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
         toast('Log de diagnóstico abierto');
       } catch (err) { toast('Error al abrir log: ' + err.message, 'error'); }
+    });
+
+    document.getElementById('btnCheckUpdatesNow').addEventListener('click', async () => {
+      try {
+        toast('Buscando actualizaciones en GitHub...');
+        const upd = await api('/api/updates/check');
+        const link = document.getElementById('updateBadgeLink');
+        if (upd && upd.update_available) {
+          if (link) {
+            link.href = upd.release_url || 'https://github.com/rctomykogami/Tarkoide/releases';
+            link.textContent = `↑ v${upd.latest_version} disponible`;
+            link.style.display = 'inline-block';
+          }
+          toast(`¡Hay una nueva versión disponible: v${upd.latest_version}! Tocá el botón superior para descargarla.`);
+        } else if (upd && upd.latest_version) {
+          toast(`Estás al día (versión actual v${upd.current_version})`);
+        } else {
+          toast('No se pudo consultar GitHub ahora (revisá tu conexión)', 'warn');
+        }
+      } catch (err) { toast('Error al buscar actualizaciones: ' + err.message, 'error'); }
     });
 
     document.getElementById('btnGoogleLogin').addEventListener('click', async () => {
@@ -2645,7 +2760,11 @@
         const res = await api('/api/actions/ocr-scan', {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ path: target, game_mode: scanMode === 'PvpSeason' ? 'pvp-season' : 'regular' })
+          body: JSON.stringify({
+            path: target,
+            game_mode: scanMode === 'PvpSeason' ? 'pvp-season' : 'regular',
+            language: document.getElementById('cfgOcrLang')?.value || 'en'
+          })
         });
         window._lastOcrMode = res.target_mode || scanMode;
         const lockedLabel = window._lastOcrMode === 'PvpSeason' ? 'PvpSeason (Seasonal)' : 'Regular (Permanente)';
@@ -3009,12 +3128,21 @@
       const isPrestige = reason === 'prestige' && modeTarget === 'Regular';
       const titleLbl = isPrestige ? 'Prestigio Permanente (Regular)' : 'Nuevo Wipe Seasonal (PvpSeason)';
       const untouched = modeTarget === 'Regular' ? 'PvpSeason (Seasonal)' : 'Regular (Permanente)';
+      const rawCustom = (document.getElementById('cutoff' + modeTarget)?.value || '').trim();
+      let customCutoff = '';
+      if (rawCustom) {
+        const norm = rawCustom.replace('T', ' ');
+        customCutoff = norm.length === 16 ? (norm + ':00.000') : (norm + '.000');
+      }
+      const cutoffNote = customCutoff
+        ? `• Corte personalizado: se archivarán eventos anteriores a ${customCutoff.slice(0, 16)} (los posteriores se conservan).`
+        : `• Se archivarán solo las misiones de ${modeTarget} anteriores a este momento.`;
       const extraNote = isPrestige
         ? '\n• Sube tu Prestigio +1 y reinicia tu Nivel a 1.'
         : '';
       const ok = confirm(
         `¿Iniciar ${titleLbl}?\n\n` +
-        `• Se archivarán solo las misiones de ${modeTarget} anteriores a este momento.\n` +
+        cutoffNote + '\n' +
         `• ${untouched} queda 100 % INTACTO.\n` +
         `• Se guarda un respaldo automático (.json) y NO se borra ningún evento histórico (podés deshacerlo en 1 clic).` +
         extraNote
@@ -3022,16 +3150,20 @@
       if (!ok) return;
       showLoading(`Iniciando ${titleLbl}...`, 'Guardando respaldo automático y abriendo ciclo limpio');
       try {
+        const payload = {
+          mode: modeTarget,
+          reason,
+          increment_prestige: isPrestige,
+          reset_level: isPrestige
+        };
+        if (customCutoff) payload.cutoff = customCutoff;
         const res = await api('/api/cycles/reset', {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({
-            mode: modeTarget,
-            reason,
-            increment_prestige: isPrestige,
-            reset_level: isPrestige
-          })
+          body: JSON.stringify(payload)
         });
+        const cutInp = document.getElementById('cutoff' + modeTarget);
+        if (cutInp) cutInp.value = '';
         toast(`¡Ciclo limpio iniciado en ${modeTarget}! Respaldo guardado automáticamente.`);
         await loadAll();
       } catch (err) {

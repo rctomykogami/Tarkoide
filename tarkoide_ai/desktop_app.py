@@ -560,7 +560,7 @@ def run_desktop_tray_app(
                         export_dir=default_ai_exports_dir(),
                         write_status=True,
                     )
-                interval = max(15, min(30, int(live_cfg.watch_interval_seconds or 30)))
+                interval = max(15, min(300, int(live_cfg.watch_interval_seconds or 30)))
             except Exception as exc:  # noqa: BLE001
                 _LOGGER.warning("Watcher ciclo con aviso: %s", exc)
                 interval = 45

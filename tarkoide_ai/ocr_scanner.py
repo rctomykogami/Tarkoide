@@ -327,7 +327,7 @@ def _count_eft_colored_sidebar_rows(
     lines: Sequence[Dict[str, Any]], width: int, height: int
 ) -> int:
     """Count distinct Y-rows exhibiting EFT Traders->Tasks colored quest-card RGBs."""
-    is_landscape = width >= int(height * 1.15) if (width and height) else True
+    is_landscape = (width >= 960 and width >= int(height * 1.15)) if (width and height) else True
     max_x = (
         int(width * 0.30)
         if (is_landscape and width)
@@ -421,11 +421,11 @@ def classify_screenshot_screen(img_doc: Dict[str, Any]) -> Tuple[str, str]:
     width = int(img_doc.get("width") or 0)
     height = int(img_doc.get("height") or 0)
     is_narrow_crop = (width > 0 and height > 0) and (
-        width < int(height * 1.15) or width <= 820
+        width < 960 and (width < int(height * 1.15) or width <= 820)
     )
     colored_rows = _count_eft_colored_sidebar_rows(lines, width, height)
     if is_narrow_crop and (
-        (traders_hits >= 1 and colored_rows >= 2) or colored_rows >= 3
+        (traders_hits >= 1 and colored_rows >= 1) or colored_rows >= 3
     ):
         return (
             "eft_traders_tasks",
@@ -562,7 +562,9 @@ def extract_eft_structured_observations(
         file_skipped_selected: List[str] = []
 
         if screen_type == "eft_traders_tasks":
-            is_landscape = w >= int(h * 1.15)
+            # Only treat as full-screen landscape EFT capture when width >= 960px;
+            # shorter sidebar crops (e.g. 569x212 with 2 quest rows) must NEVER lose top rows to a 28% header cutoff!
+            is_landscape = (w >= 960) and (w >= int(h * 1.15))
             _, selected_status = (
                 _resolve_traders_selected_status(lines, w, h)
                 if is_landscape

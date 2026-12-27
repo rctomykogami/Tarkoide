@@ -130,11 +130,11 @@ foreach ($path in $paths) {
             $lockRedPx = 0
             $rowGreenPx = 0
 
-            $isLandscape = ($imgW -ge [int]($imgH * 1.15))
+            $isLandscape = ($imgW -ge 960 -and $imgW -ge [int]($imgH * 1.15))
             $sidebarRight = if ($isLandscape) { [int]($imgW * 0.292) } else { [Math]::Max(1, $imgW - 4) }
             $inSidebar = if ($isLandscape) { $lx -lt [int]($imgW * 0.32) } else { $lx -lt [int]($imgW * 0.85) }
 
-            if ($null -ne $gdiBmp -and $imgW -ge 240 -and $imgH -ge 200 -and $inSidebar) {
+            if ($null -ne $gdiBmp -and $imgW -ge 200 -and $imgH -ge 50 -and $inSidebar) {
                 try {
                     # Sample clean background inside the quest row (between 70% and 85% of sidebar width, avoiding text)
                     $sx0 = [Math]::Max(0, [Math]::Min($sidebarRight - 4, [Math]::Max($lx + $lw + 10, [int]($sidebarRight * 0.70))))

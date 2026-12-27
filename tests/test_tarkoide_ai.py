@@ -2944,5 +2944,114 @@ class TestTarkoideAI(unittest.TestCase):
                     os.environ["TARKOIDE_APP_DATA"] = prev_env
 
 
+    def test_short_crop_ocr_preraid_log_anchor_and_config_tab(self) -> None:
+        import os
+
+        # 1. Short cropped EFT sidebar (569x212) must NOT be misclassified as full-screen landscape!
+        short_crop = {
+            "file": "short_burning_rubber.png",
+            "ok": True,
+            "width": 569,
+            "height": 212,
+            "text": "p Burning Rubber\nESSENTIAL TASKS\nA Familiar Face...",
+            "lines": [
+                {"text": "p Burning Rubber", "x": 21, "y": 27, "w": 164, "h": 22, "row_bg_rgb": [33, 24, 11], "lock_red_px": 0},
+                {"text": "ESSENTIAL TASKS", "x": 54, "y": 99, "w": 157, "h": 19, "row_bg_rgb": [1, 2, 2], "lock_red_px": 0},
+                {"text": "A Familiar Face...", "x": 88, "y": 157, "w": 136, "h": 21, "row_bg_rgb": [38, 12, 12], "lock_red_px": 16},
+            ],
+        }
+        scr_type, _ = classify_screenshot_screen(short_crop)
+        self.assertEqual(scr_type, "eft_traders_tasks")
+        obs, scanned_files = extract_eft_structured_observations({"images": [short_crop]})
+        self.assertEqual(len(scanned_files), 1)
+        self.assertTrue(scanned_files[0]["accepted"])
+        self.assertEqual(scanned_files[0]["skipped_selected"], [])
+        obs_by_text = {txt: st for (_f, txt, st) in obs}
+        self.assertEqual(obs_by_text.get("Burning Rubber"), "Aceptada")
+        self.assertEqual(obs_by_text.get("A Familiar Face..."), "Bloqueada")
+
+        # 2. Pre-raid trader quests accepted AFTER Session mode but BEFORE first raid ProfileId MUST be captured!
+        with tempfile.TemporaryDirectory() as tmp:
+            troot = Path(tmp)
+            logs_root = troot / "Logs"
+            sess_dir = logs_root / "log_2026.12.26_12-44-32_1.4.0.0.49581"
+            sess_dir.mkdir(parents=True)
+            app_log = (
+                "2026-12-26 12:45:09.100 -03:00|1.4.0.0.49581|Info|application|Session mode: PvpSeason|\n"
+                "2026-12-26 13:03:00.500 -03:00|1.4.0.0.49581|Info|application|ProfileId:6a7c80660000000000000001 AccountId:14578537|\n"
+            )
+            push_log = (
+                '2026-12-26 12:50:15.250 -03:00|1.4.0.0.49581|Info|push-notifications|Got notification | {"type":"ChatMessageReceived","message":{"type":10,"templateId":"657315e270bb0b8dba00cc48 startedMessageText"}}\n'
+            )
+            (sess_dir / "2026.12.26_12-44-32_1.4.0.0.49581 application_000.log").write_text(
+                app_log, encoding="utf-8"
+            )
+            (sess_dir / "2026.12.26_12-44-32_1.4.0.0.49581 push-notifications_000.log").write_text(
+                push_log, encoding="utf-8"
+            )
+            scan = scan_eft_logs(logs_root)
+            self.assertEqual(scan.sessions_ok, 1)
+            self.assertEqual(len(scan.events), 1)
+            self.assertEqual(scan.events[0].modo, "PvpSeason")
+            self.assertEqual(scan.events[0].mision_id, "657315e270bb0b8dba00cc48")
+            self.assertEqual(scan.events[0].evento, "Aceptada")
+
+            # 3. Dedicated Configuración tab & new settings persistence via POST /api/config
+            adir = troot / "appdata"
+            cdir = troot / "cache"
+            adir.mkdir()
+            cdir.mkdir()
+            prev_env = os.environ.get("TARKOIDE_APP_DATA")
+            os.environ["TARKOIDE_APP_DATA"] = str(adir)
+            server = create_http_server(host="127.0.0.1", port=0, cache_dir=cdir)
+            port = server.server_address[1]
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                base = f"http://127.0.0.1:{port}"
+                html = urllib.request.urlopen(base + "/", timeout=5).read().decode("utf-8")
+                for marker in (
+                    'data-tab="config"',
+                    'id="tab-config"',
+                    'id="cfgDefaultMode"',
+                    'id="chkAutoPublishSync"',
+                    'id="cfgWatchInterval"',
+                    'id="cfgOcrLang"',
+                    'id="cutoffPvpSeason"',
+                    'id="cutoffRegular"',
+                    'id="btnCheckUpdatesNow"',
+                ):
+                    self.assertIn(marker, html)
+
+                req = urllib.request.Request(
+                    base + "/api/config",
+                    data=json.dumps(
+                        {
+                            "default_mode": "PvpSeason",
+                            "watch_interval_seconds": 60,
+                            "ocr_language": "es",
+                            "auto_publish_sync": False,
+                        }
+                    ).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    saved = json.loads(r.read().decode("utf-8"))
+                self.assertEqual(saved["default_mode"], "PvpSeason")
+                self.assertEqual(saved["watch_interval_seconds"], 60)
+                self.assertEqual(saved["ocr_language"], "es")
+                self.assertFalse(saved["auto_publish_sync"])
+                reloaded = load_config(app_dir=adir)
+                self.assertEqual(reloaded.watch_interval_seconds, 60)
+                self.assertEqual(reloaded.ocr_language, "es")
+            finally:
+                server.shutdown()
+                server.server_close()
+                if prev_env is None:
+                    os.environ.pop("TARKOIDE_APP_DATA", None)
+                else:
+                    os.environ["TARKOIDE_APP_DATA"] = prev_env
+
+
 if __name__ == "__main__":
     unittest.main()

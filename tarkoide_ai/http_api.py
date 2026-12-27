@@ -1232,6 +1232,13 @@ def create_http_server(
                         cfg.auto_publish_sync = bool(req_obj["auto_publish_sync"])
                     if "minimize_to_tray" in req_obj:
                         cfg.minimize_to_tray = bool(req_obj["minimize_to_tray"])
+                    if "watch_interval_seconds" in req_obj:
+                        try:
+                            cfg.watch_interval_seconds = max(
+                                15, min(300, int(req_obj["watch_interval_seconds"] or 30))
+                            )
+                        except (TypeError, ValueError):
+                            pass
                     save_config(cfg)
                     self._send_json(HTTPStatus.OK, asdict(cfg))
                     return
@@ -2026,7 +2033,7 @@ def create_http_server(
                         self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Ruta no encontrada: {target_str}"})
                         return
                     gmode = str(req_obj.get("game_mode", "regular"))
-                    lang = str(req_obj.get("language", "en"))
+                    lang = str(req_obj.get("language") or load_config().ocr_language or "en").strip() or "en"
                     report = scan_screenshots_to_quests(
                         image_paths=[target_path] if target_path.is_file() else None,
                         folder=target_path if target_path.is_dir() else None,

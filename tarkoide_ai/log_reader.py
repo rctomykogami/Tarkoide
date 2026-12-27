@@ -151,6 +151,7 @@ def _extract_segments(app_texts: List[str]) -> List[SessionSegment]:
     markers.sort(key=lambda x: (x[0], x[1]))
     segments: List[SessionSegment] = []
     mode = ""
+    mode_started_at: Optional[datetime] = None
     current: Optional[SessionSegment] = None
 
     for dt, _, kind, mode_val, reg_fp, pvp_fp, acc_hash in markers:
@@ -159,6 +160,7 @@ def _extract_segments(app_texts: List[str]) -> List[SessionSegment]:
                 current.end = dt
             current = None
             mode = mode_val
+            mode_started_at = dt
         elif kind == "Identidad":
             if mode not in ("Regular", "PvpSeason"):
                 continue
@@ -167,7 +169,12 @@ def _extract_segments(app_texts: List[str]) -> List[SessionSegment]:
                 continue
             if current is not None:
                 current.end = dt
-            current = SessionSegment(mode=mode, huella=fp, start=dt, end=None, account_hash=acc_hash)
+                seg_start = dt
+            else:
+                # Anchor the first identity observed after `Session mode:` back to when that mode began,
+                # so quests accepted in the Traders menu BEFORE entering the first raid are never dropped!
+                seg_start = mode_started_at if mode_started_at is not None else dt
+            current = SessionSegment(mode=mode, huella=fp, start=seg_start, end=None, account_hash=acc_hash)
             segments.append(current)
 
     return segments
