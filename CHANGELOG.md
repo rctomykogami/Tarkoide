@@ -2,6 +2,23 @@
 
 Todas las novedades relevantes de **TARKOIDE** siguen [Semantic Versioning](https://semver.org/).
 
+## [v1.0.0-beta.2.6] — 2026-12-27
+
+Nueva pestaña dedicada de **Configuración**, corte de **Wipe Seasonal / Prestigio Permanente** con fecha/hora personalizada opcional, captura automática de misiones aceptadas antes del primer raid en los logs EFT y arreglo del Escáner OCR para recortes horizontales cortos (como `Burning Rubber`).
+
+### Agregado
+- **Nueva pestaña `Configuración`:** reúne en un solo lugar ordenado:
+  - **General, Windows y Escaneo:** modo predeterminado al abrir (`Regular` / `PvpSeason`), iniciar con Windows, minimizar a la bandeja al cerrar, activar/pausar sincronización automática en segundo plano, frecuencia del watcher (`15` / `30` / `60` / `120` seg), idioma del juego para OCR (`en` / `es` / `ru`) y carpeta de logs de Tarkov.
+  - **Almacenamiento, Respaldos y Diagnóstico:** resumen del modo activo, exportar/importar respaldo portable `.json`, volver a Modo Local, actualizar catálogo `tarkov.dev`, botón **Buscar actualizaciones** en 1 clic, abrir carpeta de datos y ver log de diagnóstico.
+  - **Ciclos (Wipe Seasonal y Prestigio Permanente):** mudado desde *Vincular Apps* a *Configuración* con selector desplegable opcional de **fecha/hora de corte personalizada** (útil si arrancaste el wipe o prestigio antes de tocar el botón y querés incluir las misiones de los logs desde esa hora).
+
+### Corregido
+- **Escáner OCR en recortes cortos de la lista de tareas (ej. `569×212`):** ya no confunde recortes angostos y bajos con capturas a pantalla completa horizontal; evita recortar la fila superior (`Burning Rubber`) y muestrea el color de fondo y el candado rojo en el borde derecho correctamente.
+- **Misiones aceptadas en Traders antes del primer raid (`PvpSeason` / `Regular`):** el lector de logs ahora ancla la primera identidad observada (`ProfileId`) al inicio de `Session mode:`, evitando que se omitan misiones aceptadas en el menú de comerciantes antes de cargar tu primer raid de la sesión.
+- **Idioma OCR respetado end-to-end:** el escáner usa automáticamente el idioma configurado en *Configuración* (`en` / `es` / `ru`).
+
+> **Nota sobre Windows SmartScreen:** TARKOIDE es código abierto (GPLv3) compilado públicamente por GitHub Actions sin certificado comercial pago. Si Windows muestra *"Windows protegió su PC"* la primera vez, verificá el hash en `SHA256SUMS.txt` y elegí **Más información → Ejecutar de todas formas**.
+
 ## [v1.0.0-beta.2.5] — 2026-12-25
 
 Gran puesta a punto pre-`v1.0.0`: objetivos y requisitos inteligentes dentro de **`Ver ruta`**, ciclo seguro de **Wipe Seasonal / Prestigio Permanente** sin borrar historial, escudo de modo en **Escáner OCR**, enlaces externos en **tu navegador predeterminado**, auto-refresco en vivo en segundo monitor, instancia única real y básicos completos de app Windows.
