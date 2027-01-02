@@ -367,16 +367,16 @@
       <span class="tag" id="appVersionBadge" style="font-size:10px; opacity:0.85;">__TARKOIDE_VERSION__</span>
       <a class="tag kappa" id="updateBadgeLink" href="#" target="_blank" style="display:none; font-size:11px; text-decoration:none; border-color:var(--sand);" title="Hay una versión más nueva de TARKOIDE disponible en GitHub">↑ Nueva versión</a>
       <button type="button" class="account-slot" id="accountSlotBtn" title="Ver o editar nombre, prestigio y nivel de tu cuenta">
-        <b id="accSlotName">Cuenta PMC</b>
-        <span class="account-prestige" id="accSlotPrestige">P0</span>
-        <span class="account-lvl" id="accSlotLevel">Nivel —</span>
+        <b id="accSlotName">__TARKOIDE_INIT_ACC_NAME__</b>
+        <span class="account-prestige" id="accSlotPrestige">__TARKOIDE_INIT_ACC_PRESTIGE__</span>
+        <span class="account-lvl" id="accSlotLevel">__TARKOIDE_INIT_ACC_LEVEL__</span>
       </button>
     </div>
     <div class="controls">
       <span class="pill" id="syncPill"><span class="dot" id="syncDot"></span><span id="syncText">Sincronizando...</span></span>
       <select id="modeSelect">
-        <option value="Regular">Regular (Permanente)</option>
-        <option value="PvpSeason">PvpSeason (Seasonal)</option>
+        <option value="Regular"__TARKOIDE_SEL_REGULAR__>Regular (Permanente)</option>
+        <option value="PvpSeason"__TARKOIDE_SEL_PVPSEASON__>PvpSeason (Seasonal)</option>
       </select>
       <button class="primary" id="btnSyncNow">Sincronizar ahora</button>
     </div>
@@ -472,6 +472,15 @@
             <span class="tag" id="prioCountBadge">-</span>
           </div>
         </div>
+        <div class="row" id="inRaidTradersBar" style="justify-content:space-between; margin-bottom:10px; padding:7px 10px; border-radius:6px; background:rgba(199,180,135,0.06); border:1px solid var(--border); font-size:12px;">
+          <span style="color:var(--muted);">
+            <b style="color:var(--sand);">BTR Driver &amp; Lightkeeper:</b> Tarkov no guarda logs de sus misiones in-raid — podés marcarlas acá en 1 clic (<i>Ver ruta</i>), escanear <i>Character → Tasks</i> con OCR o importarlas desde TarkovTracker.
+          </span>
+          <div class="row" style="margin:0; gap:6px;">
+            <button type="button" class="quickTraderJump" data-trader="BTR Driver" style="padding:3px 9px; font-size:11px;">Ver BTR Driver</button>
+            <button type="button" class="quickTraderJump" data-trader="Lightkeeper" style="padding:3px 9px; font-size:11px;">Ver Lightkeeper</button>
+          </div>
+        </div>
         <table class="sticky-table">
           <thead>
             <tr>
@@ -547,8 +556,8 @@
             <span style="color:var(--muted);">las capturas se comparan y aplican <b>únicamente</b> al modo elegido abajo (nunca se mezclan Permanente y Seasonal).</span>
           </div>
           <select id="ocrModeSelect" title="Elegí a qué modo pertenecen estas capturas">
-            <option value="Regular">Regular (Permanente)</option>
-            <option value="PvpSeason">PvpSeason (Seasonal)</option>
+            <option value="Regular"__TARKOIDE_SEL_REGULAR__>Regular (Permanente)</option>
+            <option value="PvpSeason"__TARKOIDE_SEL_PVPSEASON__>PvpSeason (Seasonal)</option>
           </select>
         </div>
         <div class="row">
@@ -689,8 +698,15 @@
             <span class="tag" id="ttStatusBadge">Opcional · Desconectado</span>
           </div>
           <p style="color:var(--muted); margin-top:0; font-size:13px;">
-            TARKOIDE funciona 100 % solo sin depender de apps externas. Si usás <b>TarkovTracker</b>, podés vincularlo en <b>doble sentido</b>: leer tu Nivel y misiones, o <b>enviar tus misiones completadas/activas hacia TarkovTracker</b> automáticamente (usando un token con permiso <i>Update personal progress</i>).
+            TARKOIDE funciona 100 % solo sin depender de apps externas. Si usás <b>TarkovTracker</b>, podés vincular <b>tokens independientes para Permanente y Seasonal</b> (cambia automáticamente con el modo superior) para sincronizar nivel y misiones en doble sentido.
           </p>
+          <div class="field" style="margin-bottom:10px;">
+            <label>Cuenta / Modo de TarkovTracker (sincronizado con el selector superior)</label>
+            <select id="ttModeSelect">
+              <option value="Regular"__TARKOIDE_SEL_REGULAR__>Regular (Permanente)</option>
+              <option value="PvpSeason"__TARKOIDE_SEL_PVPSEASON__>PvpSeason (Seasonal)</option>
+            </select>
+          </div>
           <div id="ttSetupBox">
             <div class="field">
               <label>Plataforma de TarkovTracker</label>
@@ -700,7 +716,7 @@
               </select>
             </div>
             <div class="field">
-              <label>Token API de TarkovTracker (usá un token con permiso <code>Update personal progress</code> si querés sincronizar en doble sentido)</label>
+              <label>Token API de TarkovTracker para <b id="ttSetupModeLabel">Regular (Permanente)</b> (usá un token con <code>Update personal progress</code> para doble sentido)</label>
               <input id="ttTokenInput" type="text" class="masked-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" placeholder="Ej: PVP_89e0..." />
             </div>
             <div class="row">
@@ -711,11 +727,11 @@
           <div id="ttConnectedActions" class="row" style="display:none; margin-top:4px;">
             <button class="primary" id="btnTtRefresh">Actualizar desde TarkovTracker</button>
             <a class="tag" id="linkTtSettingsConnected" href="https://tarkovtracker.org/settings#api" target="_blank" style="padding:7px 11px;">Ver tokens</a>
-            <button id="btnTtDisconnect">Desconectar</button>
+            <button id="btnTtDisconnect">Desconectar este modo</button>
           </div>
           <div id="ttAutoPushRow" style="display:none; margin-top:10px;">
             <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;">
-              <input type="checkbox" id="chkTtAutoPush" /> Sincronizar automáticamente misiones nuevas de TARKOIDE hacia TarkovTracker (opcional)
+              <input type="checkbox" id="chkTtAutoPush" /> Sincronizar automáticamente misiones nuevas de <b id="ttAutoPushModeLabel">este modo</b> hacia TarkovTracker (opcional)
             </label>
           </div>
           <div id="ttPrestigeAlert" style="display:none; margin-top:10px; padding:10px; border-radius:8px; border:1px solid var(--amber); background:rgba(217,164,65,0.10); font-size:12px;"></div>
@@ -723,16 +739,19 @@
         </div>
 
         <div class="card">
-          <h2>Tu Cuenta PMC (Nombre, Prestigio y Nivel)</h2>
+          <div class="row" style="justify-content:space-between; margin-bottom:6px;">
+            <h2 style="margin:0;">Tu Cuenta PMC</h2>
+            <span class="tag kappa" id="accModeBadge">Regular (Permanente)</span>
+          </div>
           <p style="color:var(--muted); margin-top:0; font-size:13px;">
-            Se muestra en la barra superior de TARKOIDE. Se completa automáticamente cuando escaneás capturas de Traders con <b>OCR</b> o conectás <b>TarkovTracker</b>, y también podés ajustarlo a mano acá:
+            Cada modo (<b>Permanente</b> y <b>Seasonal</b>) guarda su propio nombre, nivel y facción por separado y cambia automáticamente en la barra superior al alternar modo.
           </p>
           <div class="field">
             <label>Nombre de cuenta / PMC</label>
             <input id="accNameInput" placeholder="Ej: ThomasOscurov" />
           </div>
           <div class="grid-2" style="margin-bottom:0;">
-            <div class="field">
+            <div class="field" id="accPrestigeField">
               <label>Prestigio</label>
               <input id="accPrestigeInput" type="number" min="0" max="20" value="0" />
             </div>
@@ -782,8 +801,8 @@
           <div class="field">
             <label>Modo predeterminado al abrir TARKOIDE</label>
             <select id="cfgDefaultMode">
-              <option value="Regular">Regular (Permanente)</option>
-              <option value="PvpSeason">PvpSeason (Seasonal)</option>
+              <option value="Regular"__TARKOIDE_SEL_REGULAR__>Regular (Permanente)</option>
+              <option value="PvpSeason"__TARKOIDE_SEL_PVPSEASON__>PvpSeason (Seasonal)</option>
             </select>
           </div>
           <div class="row" style="margin-top:8px; margin-bottom:6px;">
@@ -939,8 +958,9 @@
   </div>
 
   <script>
+    const INITIAL_DEFAULT_MODE = ('__TARKOIDE_DEFAULT_MODE__' === 'PvpSeason') ? 'PvpSeason' : 'Regular';
     const state = {
-      mode: 'Regular',
+      mode: INITIAL_DEFAULT_MODE,
       summary: null,
       sync: null,
       raidPlan: null,
@@ -954,6 +974,11 @@
       prioGoal: 'all',
       prioSortCol: 'default',
       prioSortDir: 'asc',
+      openRouteIds: new Set(),
+      routeCache: {},
+      accountProfiles: null,
+      trackerModes: null,
+      initialCfgApplied: false,
       onboardingExpanded: null,
       lastLiveKey: '',
       liveSyncBusy: false
@@ -1067,18 +1092,36 @@
 
     function setActiveMode(nextMode) {
       if (nextMode !== 'Regular' && nextMode !== 'PvpSeason') return;
+      const modeChanged = state.mode !== nextMode;
       state.mode = nextMode;
       const ms = document.getElementById('modeSelect');
       if (ms && ms.value !== nextMode) ms.value = nextMode;
       const os = document.getElementById('ocrModeSelect');
       if (os && os.value !== nextMode) os.value = nextMode;
-      // Clear stale OCR scan results from the other mode so they can NEVER be applied cross-mode!
+      const ts = document.getElementById('ttModeSelect');
+      if (ts && ts.value !== nextMode) ts.value = nextMode;
+      // Clear stale OCR & TarkovTracker results from the other mode so they can NEVER be applied cross-mode!
       if (window._lastOcrMode && window._lastOcrMode !== nextMode) {
         const ocrOut = document.getElementById('ocrOutput');
         if (ocrOut) ocrOut.innerHTML = '';
         window._lastOcrDiffs = [];
         window._lastOcrMode = '';
       }
+      if (window._lastTtMode && window._lastTtMode !== nextMode) {
+        const ttOut = document.getElementById('ttOutput');
+        if (ttOut) ttOut.innerHTML = '';
+        const ttPre = document.getElementById('ttPrestigeAlert');
+        if (ttPre) ttPre.style.display = 'none';
+        window._lastTtDiffs = [];
+        window._lastTtPush = [];
+        window._lastTtMode = '';
+      }
+      if (modeChanged) {
+        state.openRouteIds.clear();
+        state.selectedRaidMap = null;
+      }
+      renderAccountSlotForCurrentMode();
+      renderTrackerStatusForCurrentMode();
       refreshModeViews();
     }
 
@@ -1087,6 +1130,10 @@
     });
 
     document.getElementById('ocrModeSelect').addEventListener('change', (e) => {
+      setActiveMode(e.target.value);
+    });
+
+    document.getElementById('ttModeSelect').addEventListener('change', (e) => {
       setActiveMode(e.target.value);
     });
 
@@ -1420,9 +1467,9 @@
       }
       switchTab('prioridades');
       await loadPriorities();
-      // Auto-expand "Ver ruta" for the clicked quest if it's the top exact match
+      // Auto-expand "Ver ruta" for the clicked quest if it's the top exact match and not already open
       const routeBtn = document.querySelector('#prioTable .btnShowRoute');
-      if (routeBtn) routeBtn.click();
+      if (routeBtn && !state.openRouteIds.has(routeBtn.dataset.qid)) routeBtn.click();
     }
 
     function renderItems() {
@@ -1675,13 +1722,26 @@
                   : '<span class="tag" style="margin-left:6px;">Futura</span>'))
           : '';
         const rowOpacity = (state.prioScope === 'all' && st === 'Completada') ? 'opacity:0.6;' : '';
-        const badgeHtml = q.goal_badge
-          ? `<span class="tag ${q.goal_steps === 0 ? 'kappa' : 'ok'}" title="${esc(q.goal_detail || q.goal_badge)}">${esc(q.goal_badge)}</span>`
-          : '-';
+        const badgesArr = Array.isArray(q.goal_badges) && q.goal_badges.length
+          ? q.goal_badges
+          : (q.goal_badge ? [{ badge: q.goal_badge, detail: q.goal_detail || q.goal_badge, steps: q.goal_steps }] : []);
+        let badgeHtml = '-';
+        if (badgesArr.length) {
+          const shown = badgesArr.slice(0, 2);
+          const extraCnt = Math.max(0, Number(q.goal_extra_count || 0), badgesArr.length - 2);
+          const chips = shown.map(gb =>
+            `<span class="tag ${gb.steps === 0 ? 'kappa' : 'ok'}" title="${esc(gb.detail || gb.badge)}">${esc(gb.badge)}</span>`
+          );
+          if (extraCnt > 0) {
+            chips.push(`<span class="tag" title="${esc(q.goal_detail || '')}" style="opacity:0.85;">+${extraCnt} más</span>`);
+          }
+          badgeHtml = `<div style="display:flex; flex-wrap:wrap; gap:4px;">${chips.join('')}</div>`;
+        }
         const chainHtml = q.total_chain_unlocks > 0
           ? `<span class="tag ok" title="Desbloquea directo: ${esc((q.direct_unlocks || []).join(', '))}">+${q.total_chain_unlocks} misiones</span>`
           : '<span style="color:var(--muted);">0</span>';
-        const routeBtn = `<button type="button" class="btnShowRoute" data-qid="${esc(q.quest_id)}" data-qname="${esc(q.name)}" data-qstatus="${esc(st)}" style="padding:3px 7px; font-size:11px; margin-right:6px;">Ver ruta</button>`;
+        const isOpen = state.openRouteIds.has(q.quest_id);
+        const routeBtn = `<button type="button" class="btnShowRoute" data-qid="${esc(q.quest_id)}" data-qname="${esc(q.name)}" data-qstatus="${esc(st)}" style="padding:3px 7px; font-size:11px; margin-right:6px;">${isOpen ? 'Ocultar' : 'Ver ruta'}</button>`;
         return `
           <tr style="${rowOpacity}">
             <td>${i + 1}</td>
@@ -1692,158 +1752,186 @@
             <td>${badgeHtml}</td>
             <td style="white-space:nowrap;">${routeBtn}${q.wiki_link ? `<a href="${esc(q.wiki_link)}" target="_blank">Wiki</a>` : '-'}</td>
           </tr>
-          <tr id="routeRow-${esc(q.quest_id)}" style="display:none; background:#14171a;">
+          <tr id="routeRow-${esc(q.quest_id)}" style="display:${isOpen ? 'table-row' : 'none'}; background:#14171a;">
             <td colspan="7" id="routeCell-${esc(q.quest_id)}" style="padding:10px 14px;"></td>
           </tr>
         `;
       }).join('');
 
+      function renderRouteContent(rCell, rt, qid, curQName, curQStatus) {
+        const steps = rt.steps || [];
+        const down = rt.downstream_steps || [];
+        const rewards = rt.direct_rewards || [];
+        const condItems = Array.isArray(rt.unlock_condition_items) && rt.unlock_condition_items.length
+          ? rt.unlock_condition_items
+          : (rt.unlock_conditions || []).map(c => ({ label: c, met: false }));
+        const prereqTotal = typeof rt.prereq_total === 'number' ? rt.prereq_total : Math.max(0, steps.length - 1);
+        const prereqRemaining = typeof rt.prereq_remaining === 'number'
+          ? rt.prereq_remaining
+          : steps.filter(s => !s.is_target && s.status !== 'Completada').length;
+
+        const condsHtml = condItems.length
+          ? `<div style="margin-bottom:8px;">
+              <div style="font-size:12px; margin-bottom:5px;"><b>Requisitos para desbloquear ${esc(rt.target_name)}:</b></div>
+              <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                ${condItems.map(ci => `<span class="tag ${ci.met ? 'ok' : 'kappa'}" style="padding:3px 8px;">${ci.met ? '✓ ' : ''}${esc(ci.label)}</span>`).join('')}
+              </div>
+            </div>`
+          : '';
+
+        const routeObjs = Array.isArray(rt.objectives) ? rt.objectives : [];
+        const objsHtml = routeObjs.length
+          ? `<div style="margin-bottom:8px;">
+              <div style="font-size:12px; margin-bottom:5px;"><b>Objetivos de la misión (${routeObjs.length}):</b></div>
+              <ul style="margin:0 0 0 18px; padding:0; font-size:12px; color:var(--text);">
+                ${routeObjs.map(o => {
+                  const obadges = [];
+                  if (o.maps && o.maps.length) obadges.push(`<span class="tag" style="opacity:0.85;">${esc(o.maps.join(' / '))}</span>`);
+                  if (o.keys && o.keys.length) obadges.push(`<span class="tag warn">🔑 ${esc(o.keys.join(', '))}</span>`);
+                  if (o.marker) obadges.push(`<span class="tag kappa">📦 ${esc(o.marker)}</span>`);
+                  if (o.plant_items && o.plant_items.length) obadges.push(`<span class="tag kappa">📦 ${esc(o.plant_items.join(', '))}</span>`);
+                  if (o.flare) obadges.push(`<span class="tag warn">🧨 ${esc(o.flare)}</span>`);
+                  if (o.found_in_raid) obadges.push('<span class="tag ok">FIR</span>');
+                  if (o.optional) obadges.push('<span class="tag" style="opacity:0.7;">Opcional</span>');
+                  return `<li style="margin:3px 0; ${o.optional ? 'opacity:0.75;' : ''}">${esc(o.description)} ${obadges.join(' ')}</li>`;
+                }).join('')}
+              </ul>
+            </div>`
+          : '';
+
+        const prereqHtml = rt.has_prereqs
+          ? `<div style="margin-bottom:8px;">
+              <div style="font-size:12px; margin-bottom:5px;">
+                <b>Ruta de misiones previas:</b>
+                <span class="tag ${prereqRemaining === 0 ? 'ok' : 'kappa'}" style="margin-left:6px;">
+                  ${prereqRemaining === 0 ? ('✓ Te faltan 0/' + prereqTotal) : ('Te faltan ' + prereqRemaining + '/' + prereqTotal)}
+                </span>
+              </div>
+              <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+                ${steps.map((s, idx) => {
+                  const cls = s.status === 'Completada' ? 'ok' : (s.status === 'Activa' ? 'kappa' : '');
+                  const icon = s.status === 'Completada' ? '✓ ' : (s.status === 'Activa' ? '● ' : '○ ');
+                  const arrow = idx < steps.length - 1 ? '<span style="color:var(--muted);">→</span>' : '';
+                  return `<span class="tag ${cls}" title="${esc(s.trader)} LL${s.trader_level} · ${esc(s.primary_map)} · ${esc(s.status)}" style="padding:4px 8px; ${s.is_target ? 'border-color:var(--sand); font-weight:700;' : ''}">${icon}${esc(s.name)} <span style="opacity:0.75;">(${esc(s.trader)} LL${s.trader_level})</span></span>${arrow}`;
+                }).join('')}
+              </div>
+            </div>`
+          : (!condItems.length
+              ? `<div style="font-size:12px; color:var(--muted); margin-bottom:8px;">
+                  <b>${esc(rt.target_name)}</b> no requiere misiones previas específicas.
+                </div>`
+              : '');
+
+        const downHtml = down.length
+          ? `<div style="margin-bottom:${rewards.length ? '8px' : '0'};">
+              <div style="font-size:12px; margin-bottom:5px;">
+                <b>Qué misiones desbloquea al completarla (${rt.downstream_count}):</b>
+              </div>
+              <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+                ${down.map(d => {
+                  const cls = d.status === 'Completada' ? 'ok' : (d.status === 'Activa' ? 'kappa' : '');
+                  const badgeStep = d.steps_away === 1 ? 'Directa' : ('+' + d.steps_away + ' pasos');
+                  return `<span class="tag ${cls}" title="${esc(d.trader)} LL${d.trader_level} · ${esc(d.primary_map)} · ${esc(d.status)}" style="padding:4px 8px;">${esc(d.name)} <span style="opacity:0.75;">(${badgeStep}${d.kappa_required ? ' · Kappa' : ''})</span></span>`;
+                }).join('')}
+              </div>
+            </div>`
+          : '';
+
+        const rewardsHtml = rewards.length
+          ? `<div>
+              <div style="font-size:12px; margin-bottom:5px;"><b>Recompensas y desbloqueos directos:</b></div>
+              <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                ${rewards.map(rw => `<span class="tag ok" style="padding:3px 8px;">${esc(rw)}</span>`).join('')}
+              </div>
+            </div>`
+          : '';
+
+        const manualBtns = [];
+        if (curQStatus !== 'Completada') {
+          manualBtns.push(`<button type="button" class="primary btnManualQuestStatus" data-qid="${esc(qid)}" data-qname="${esc(curQName)}" data-target="Completada" style="padding:4px 9px; font-size:11px;">✓ Marcar como Completada</button>`);
+        }
+        if (curQStatus !== 'Activa') {
+          manualBtns.push(`<button type="button" class="btnManualQuestStatus" data-qid="${esc(qid)}" data-qname="${esc(curQName)}" data-target="Activa" style="padding:4px 9px; font-size:11px;">● Marcar como Activa</button>`);
+        }
+        const manualBarHtml = `
+          <div class="row" style="justify-content:space-between; margin:10px 0 0; padding-top:8px; border-top:1px solid var(--border); font-size:12px;">
+            <span style="color:var(--muted);">Ajuste manual (aditivo · sin borrar historial): estado actual <b>${esc(curQStatus)}</b></span>
+            <div class="row" style="margin:0; gap:6px;">${manualBtns.join('')}</div>
+          </div>
+        `;
+
+        rCell.innerHTML = condsHtml + objsHtml + prereqHtml + downHtml + rewardsHtml + manualBarHtml;
+        rCell.querySelectorAll('.btnManualQuestStatus').forEach(mBtn => {
+          mBtn.addEventListener('click', async () => {
+            const targetSt = mBtn.dataset.target;
+            const qLabel = mBtn.dataset.qname;
+            const ok = confirm(`¿Marcar "${qLabel}" como ${targetSt} en ${state.mode}?\n\nEl cambio es aditivo y se sincroniza automáticamente con tu almacenamiento activo.`);
+            if (!ok) return;
+            showLoading(`Marcando "${qLabel}" como ${targetSt}...`, 'Guardando de forma aditiva y actualizando vistas');
+            try {
+              const res = await api('/api/quests/set-status', {
+                method: 'POST',
+                headers: {'Content-Type':'application/json'},
+                body: JSON.stringify({ mode: state.mode, quest_id: mBtn.dataset.qid, target_status: targetSt })
+              });
+              state.routeCache = {};
+              const ttNote = (res.tarkovtracker_pushed > 0) ? ` · TarkovTracker +${res.tarkovtracker_pushed}` : '';
+              toast(`"${qLabel}" marcada como ${targetSt}${ttNote}`);
+              await loadAll();
+            } catch (err) {
+              toast('Error al actualizar estado: ' + err.message);
+            } finally {
+              hideLoading();
+            }
+          });
+        });
+      }
+
+      async function loadAndRenderRoute(btn, useCache = true) {
+        const qid = btn.dataset.qid;
+        const rRow = document.getElementById('routeRow-' + qid);
+        const rCell = document.getElementById('routeCell-' + qid);
+        if (!rRow || !rCell) return;
+        const curQStatus = btn.dataset.qstatus || 'Futura';
+        const curQName = btn.dataset.qname || qid;
+        const cacheKey = `${state.mode}::${qid}`;
+        rRow.style.display = 'table-row';
+        btn.textContent = 'Ocultar';
+        if (useCache && state.routeCache[cacheKey]) {
+          renderRouteContent(rCell, state.routeCache[cacheKey], qid, curQName, curQStatus);
+          return;
+        }
+        rCell.innerHTML = '<span style="color:var(--muted); font-size:12px;">Calculando cadena de prerequisitos...</span>';
+        try {
+          const rt = await api(`/api/quest-route?mode=${encodeURIComponent(state.mode)}&quest_id=${encodeURIComponent(qid)}`);
+          state.routeCache[cacheKey] = rt;
+          const liveRow = document.getElementById('routeRow-' + qid);
+          const liveCell = document.getElementById('routeCell-' + qid);
+          if (liveRow && liveCell && state.openRouteIds.has(qid)) {
+            renderRouteContent(liveCell, rt, qid, curQName || rt.target_name || qid, curQStatus);
+          }
+        } catch (err) {
+          rCell.innerHTML = '<span style="color:var(--red); font-size:12px;">Error al calcular ruta: ' + esc(err.message) + '</span>';
+        }
+      }
+
       tbody.querySelectorAll('.btnShowRoute').forEach(btn => {
+        const qid = btn.dataset.qid;
+        if (state.openRouteIds.has(qid)) {
+          // Restore previously open "Ver ruta" panels seamlessly across auto-refresh or re-sort!
+          loadAndRenderRoute(btn, true);
+        }
         btn.addEventListener('click', async () => {
-          const qid = btn.dataset.qid;
           const rRow = document.getElementById('routeRow-' + qid);
-          const rCell = document.getElementById('routeCell-' + qid);
-          if (!rRow || !rCell) return;
-          if (rRow.style.display === 'table-row') {
+          if (!rRow) return;
+          if (state.openRouteIds.has(qid) && rRow.style.display === 'table-row') {
+            state.openRouteIds.delete(qid);
             rRow.style.display = 'none';
             btn.textContent = 'Ver ruta';
             return;
           }
-          rRow.style.display = 'table-row';
-          btn.textContent = 'Ocultar';
-          rCell.innerHTML = '<span style="color:var(--muted); font-size:12px;">Calculando cadena de prerequisitos...</span>';
-          try {
-            const rt = await api(`/api/quest-route?mode=${encodeURIComponent(state.mode)}&quest_id=${encodeURIComponent(qid)}`);
-            const steps = rt.steps || [];
-            const down = rt.downstream_steps || [];
-            const rewards = rt.direct_rewards || [];
-            const condItems = Array.isArray(rt.unlock_condition_items) && rt.unlock_condition_items.length
-              ? rt.unlock_condition_items
-              : (rt.unlock_conditions || []).map(c => ({ label: c, met: false }));
-            const prereqTotal = typeof rt.prereq_total === 'number' ? rt.prereq_total : Math.max(0, steps.length - 1);
-            const prereqRemaining = typeof rt.prereq_remaining === 'number'
-              ? rt.prereq_remaining
-              : steps.filter(s => !s.is_target && s.status !== 'Completada').length;
-
-            const condsHtml = condItems.length
-              ? `<div style="margin-bottom:8px;">
-                  <div style="font-size:12px; margin-bottom:5px;"><b>Requisitos para desbloquear ${esc(rt.target_name)}:</b></div>
-                  <div style="display:flex; flex-wrap:wrap; gap:6px;">
-                    ${condItems.map(ci => `<span class="tag ${ci.met ? 'ok' : 'kappa'}" style="padding:3px 8px;">${ci.met ? '✓ ' : ''}${esc(ci.label)}</span>`).join('')}
-                  </div>
-                </div>`
-              : '';
-
-            const routeObjs = Array.isArray(rt.objectives) ? rt.objectives : [];
-            const objsHtml = routeObjs.length
-              ? `<div style="margin-bottom:8px;">
-                  <div style="font-size:12px; margin-bottom:5px;"><b>Objetivos de la misión (${routeObjs.length}):</b></div>
-                  <ul style="margin:0 0 0 18px; padding:0; font-size:12px; color:var(--text);">
-                    ${routeObjs.map(o => {
-                      const obadges = [];
-                      if (o.maps && o.maps.length) obadges.push(`<span class="tag" style="opacity:0.85;">${esc(o.maps.join(' / '))}</span>`);
-                      if (o.keys && o.keys.length) obadges.push(`<span class="tag warn">🔑 ${esc(o.keys.join(', '))}</span>`);
-                      if (o.marker) obadges.push(`<span class="tag kappa">📦 ${esc(o.marker)}</span>`);
-                      if (o.plant_items && o.plant_items.length) obadges.push(`<span class="tag kappa">📦 ${esc(o.plant_items.join(', '))}</span>`);
-                      if (o.flare) obadges.push(`<span class="tag warn">🧨 ${esc(o.flare)}</span>`);
-                      if (o.found_in_raid) obadges.push('<span class="tag ok">FIR</span>');
-                      if (o.optional) obadges.push('<span class="tag" style="opacity:0.7;">Opcional</span>');
-                      return `<li style="margin:3px 0; ${o.optional ? 'opacity:0.75;' : ''}">${esc(o.description)} ${obadges.join(' ')}</li>`;
-                    }).join('')}
-                  </ul>
-                </div>`
-              : '';
-
-            const prereqHtml = rt.has_prereqs
-              ? `<div style="margin-bottom:8px;">
-                  <div style="font-size:12px; margin-bottom:5px;">
-                    <b>Ruta de misiones previas:</b>
-                    <span class="tag ${prereqRemaining === 0 ? 'ok' : 'kappa'}" style="margin-left:6px;">
-                      ${prereqRemaining === 0 ? ('✓ Te faltan 0/' + prereqTotal) : ('Te faltan ' + prereqRemaining + '/' + prereqTotal)}
-                    </span>
-                  </div>
-                  <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
-                    ${steps.map((s, idx) => {
-                      const cls = s.status === 'Completada' ? 'ok' : (s.status === 'Activa' ? 'kappa' : '');
-                      const icon = s.status === 'Completada' ? '✓ ' : (s.status === 'Activa' ? '● ' : '○ ');
-                      const arrow = idx < steps.length - 1 ? '<span style="color:var(--muted);">→</span>' : '';
-                      return `<span class="tag ${cls}" title="${esc(s.trader)} LL${s.trader_level} · ${esc(s.primary_map)} · ${esc(s.status)}" style="padding:4px 8px; ${s.is_target ? 'border-color:var(--sand); font-weight:700;' : ''}">${icon}${esc(s.name)} <span style="opacity:0.75;">(${esc(s.trader)} LL${s.trader_level})</span></span>${arrow}`;
-                    }).join('')}
-                  </div>
-                </div>`
-              : (!condItems.length
-                  ? `<div style="font-size:12px; color:var(--muted); margin-bottom:8px;">
-                      <b>${esc(rt.target_name)}</b> no requiere misiones previas específicas.
-                    </div>`
-                  : '');
-
-            const downHtml = down.length
-              ? `<div style="margin-bottom:${rewards.length ? '8px' : '0'};">
-                  <div style="font-size:12px; margin-bottom:5px;">
-                    <b>Qué misiones desbloquea al completarla (${rt.downstream_count}):</b>
-                  </div>
-                  <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
-                    ${down.map(d => {
-                      const cls = d.status === 'Completada' ? 'ok' : (d.status === 'Activa' ? 'kappa' : '');
-                      const badgeStep = d.steps_away === 1 ? 'Directa' : ('+' + d.steps_away + ' pasos');
-                      return `<span class="tag ${cls}" title="${esc(d.trader)} LL${d.trader_level} · ${esc(d.primary_map)} · ${esc(d.status)}" style="padding:4px 8px;">${esc(d.name)} <span style="opacity:0.75;">(${badgeStep}${d.kappa_required ? ' · Kappa' : ''})</span></span>`;
-                    }).join('')}
-                  </div>
-                </div>`
-              : '';
-
-            const rewardsHtml = rewards.length
-              ? `<div>
-                  <div style="font-size:12px; margin-bottom:5px;"><b>Recompensas y desbloqueos directos:</b></div>
-                  <div style="display:flex; flex-wrap:wrap; gap:6px;">
-                    ${rewards.map(rw => `<span class="tag ok" style="padding:3px 8px;">${esc(rw)}</span>`).join('')}
-                  </div>
-                </div>`
-              : '';
-
-            const curQStatus = btn.dataset.qstatus || 'Futura';
-            const curQName = btn.dataset.qname || rt.target_name || qid;
-            const manualBtns = [];
-            if (curQStatus !== 'Completada') {
-              manualBtns.push(`<button type="button" class="primary btnManualQuestStatus" data-qid="${esc(qid)}" data-qname="${esc(curQName)}" data-target="Completada" style="padding:4px 9px; font-size:11px;">✓ Marcar como Completada</button>`);
-            }
-            if (curQStatus !== 'Activa') {
-              manualBtns.push(`<button type="button" class="btnManualQuestStatus" data-qid="${esc(qid)}" data-qname="${esc(curQName)}" data-target="Activa" style="padding:4px 9px; font-size:11px;">● Marcar como Activa</button>`);
-            }
-            const manualBarHtml = `
-              <div class="row" style="justify-content:space-between; margin:10px 0 0; padding-top:8px; border-top:1px solid var(--border); font-size:12px;">
-                <span style="color:var(--muted);">Ajuste manual (aditivo · sin borrar historial): estado actual <b>${esc(curQStatus)}</b></span>
-                <div class="row" style="margin:0; gap:6px;">${manualBtns.join('')}</div>
-              </div>
-            `;
-
-            rCell.innerHTML = condsHtml + objsHtml + prereqHtml + downHtml + rewardsHtml + manualBarHtml;
-            rCell.querySelectorAll('.btnManualQuestStatus').forEach(mBtn => {
-              mBtn.addEventListener('click', async () => {
-                const targetSt = mBtn.dataset.target;
-                const qLabel = mBtn.dataset.qname;
-                const ok = confirm(`¿Marcar "${qLabel}" como ${targetSt} en ${state.mode}?\n\nEl cambio es aditivo y se sincroniza automáticamente con tu almacenamiento activo.`);
-                if (!ok) return;
-                showLoading(`Marcando "${qLabel}" como ${targetSt}...`, 'Guardando de forma aditiva y actualizando vistas');
-                try {
-                  const res = await api('/api/quests/set-status', {
-                    method: 'POST',
-                    headers: {'Content-Type':'application/json'},
-                    body: JSON.stringify({ mode: state.mode, quest_id: mBtn.dataset.qid, target_status: targetSt })
-                  });
-                  const ttNote = (res.tarkovtracker_pushed > 0) ? ` · TarkovTracker +${res.tarkovtracker_pushed}` : '';
-                  toast(`"${qLabel}" marcada como ${targetSt}${ttNote}`);
-                  await loadAll();
-                } catch (err) {
-                  toast('Error al actualizar estado: ' + err.message);
-                } finally {
-                  hideLoading();
-                }
-              });
-            });
-          } catch (err) {
-            rCell.innerHTML = '<span style="color:var(--red); font-size:12px;">Error al calcular ruta: ' + esc(err.message) + '</span>';
-          }
+          state.openRouteIds.add(qid);
+          await loadAndRenderRoute(btn, true);
         });
       });
     }
@@ -1886,6 +1974,30 @@
       state.prioGoal = e.target.value;
       state.prioSortCol = 'default';
       loadPriorities();
+    });
+
+    document.querySelectorAll('.quickTraderJump').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const tr = btn.dataset.trader;
+        if (!tr) return;
+        state.prioScope = 'all';
+        state.prioTrader = tr;
+        state.prioGoal = 'all';
+        state.prioSortCol = 'default';
+        const scopeSel = document.getElementById('prioScopeSelect');
+        if (scopeSel) scopeSel.value = 'all';
+        const goalSel = document.getElementById('prioGoalSelect');
+        if (goalSel) goalSel.value = 'all';
+        const searchIn = document.getElementById('prioSearchInput');
+        if (searchIn) {
+          searchIn.value = '';
+          syncClearBtn('prioSearchInput');
+        }
+        await loadPriorities();
+        const trSel = document.getElementById('prioTraderSelect');
+        if (trSel) trSel.value = tr;
+        renderPriorities();
+      });
     });
 
     document.getElementById('prioSearchInput').addEventListener('input', renderPriorities);
@@ -2045,14 +2157,22 @@
       try { return await api(path); } catch (err) { return null; }
     }
 
-    function renderAccountSlot(acc) {
-      if (!acc) return;
-      const name = acc.name || 'Cuenta PMC';
+    function renderAccountSlotForCurrentMode() {
+      const m = state.mode === 'PvpSeason' ? 'PvpSeason' : 'Regular';
+      const acc = (state.accountProfiles && state.accountProfiles[m])
+        ? state.accountProfiles[m]
+        : { mode: m, name: '', level: 0, prestige: 0, faction: '' };
+      const isSzn = m === 'PvpSeason';
+      const name = acc.name || (isSzn ? 'PMC Seasonal' : 'Cuenta PMC');
       const prestige = Number(acc.prestige || 0);
       const level = Number(acc.level || 0);
       document.getElementById('accSlotName').textContent = name;
-      document.getElementById('accSlotPrestige').textContent = 'P' + prestige;
+      document.getElementById('accSlotPrestige').textContent = isSzn ? 'SZN' : ('P' + prestige);
       document.getElementById('accSlotLevel').textContent = level > 0 ? ('Nivel ' + level) : 'Nivel —';
+      const modeBadge = document.getElementById('accModeBadge');
+      if (modeBadge) modeBadge.textContent = isSzn ? 'PvpSeason (Seasonal)' : 'Regular (Permanente)';
+      const pField = document.getElementById('accPrestigeField');
+      if (pField) pField.style.display = isSzn ? 'none' : 'flex';
       const nIn = document.getElementById('accNameInput');
       if (nIn && document.activeElement !== nIn) nIn.value = acc.name || '';
       const pIn = document.getElementById('accPrestigeInput');
@@ -2063,8 +2183,29 @@
       if (fIn && document.activeElement !== fIn) fIn.value = acc.faction || '';
     }
 
-    function renderTrackerStatus(tt) {
+    function renderAccountSlot(acc) {
+      if (!acc) return;
+      if (acc.profiles && typeof acc.profiles === 'object') {
+        state.accountProfiles = acc.profiles;
+      } else {
+        const m = acc.mode === 'PvpSeason' ? 'PvpSeason' : state.mode;
+        state.accountProfiles = Object.assign({}, state.accountProfiles || {}, { [m]: acc });
+      }
+      renderAccountSlotForCurrentMode();
+    }
+
+    function renderTrackerStatusForCurrentMode() {
+      const m = state.mode === 'PvpSeason' ? 'PvpSeason' : 'Regular';
+      const tt = (state.trackerModes && state.trackerModes[m]) || null;
+      const modeLbl = m === 'PvpSeason' ? 'PvpSeason (Seasonal)' : 'Regular (Permanente)';
+      const ttSel = document.getElementById('ttModeSelect');
+      if (ttSel && ttSel.value !== m) ttSel.value = m;
+      const setupLbl = document.getElementById('ttSetupModeLabel');
+      if (setupLbl) setupLbl.textContent = modeLbl;
+      const autoLbl = document.getElementById('ttAutoPushModeLabel');
+      if (autoLbl) autoLbl.textContent = modeLbl;
       if (!tt) return;
+
       const badge = document.getElementById('ttStatusBadge');
       const setupBox = document.getElementById('ttSetupBox');
       const connActions = document.getElementById('ttConnectedActions');
@@ -2080,20 +2221,31 @@
       }
       if (tt.connected) {
         const permLabel = tt.can_write ? 'Lectura + Escritura' : 'Solo lectura';
-        const modeLabel = tt.token_game_mode ? (' · ' + tt.token_game_mode.toUpperCase()) : '';
-        badge.textContent = `Conectado (${permLabel}${modeLabel})`;
+        const noteOrMode = tt.token_note || (tt.token_game_mode ? tt.token_game_mode.toUpperCase() : m);
+        badge.textContent = `Conectado (${permLabel} · ${noteOrMode})`;
         badge.className = 'tag ok';
         if (setupBox) setupBox.style.display = 'none';
         if (connActions) connActions.style.display = 'flex';
         if (autoRow) autoRow.style.display = tt.can_write ? 'block' : 'none';
         if (chkAuto) chkAuto.checked = Boolean(tt.auto_push);
       } else {
-        badge.textContent = 'Opcional · Desconectado';
+        badge.textContent = `Sin token en ${m === 'PvpSeason' ? 'Seasonal' : 'Permanente'}`;
         badge.className = 'tag';
         if (setupBox) setupBox.style.display = 'block';
         if (connActions) connActions.style.display = 'none';
         if (autoRow) autoRow.style.display = 'none';
       }
+    }
+
+    function renderTrackerStatus(tt) {
+      if (!tt) return;
+      if (tt.modes && typeof tt.modes === 'object') {
+        state.trackerModes = tt.modes;
+      } else {
+        const m = tt.mode === 'PvpSeason' ? 'PvpSeason' : state.mode;
+        state.trackerModes = Object.assign({}, state.trackerModes || {}, { [m]: tt });
+      }
+      renderTrackerStatusForCurrentMode();
     }
 
     function renderProfileGuard(g) {
@@ -2277,8 +2429,8 @@
           safeApi('/api/startup'),
           safeApi('/api/google/status'),
           safeApi('/api/onboarding'),
-          safeApi('/api/account'),
-          safeApi('/api/apps/tarkovtracker/status'),
+          safeApi('/api/account?mode=' + encodeURIComponent(state.mode)),
+          safeApi('/api/apps/tarkovtracker/status?mode=' + encodeURIComponent(state.mode)),
           safeApi('/api/profiles/guard'),
           safeApi('/health'),
           safeApi('/api/catalog/status'),
@@ -2351,7 +2503,7 @@
           cloudBox.innerHTML = `<span class="tag ok">Google conectado</span> Planilla: <code>${esc(gstat.spreadsheet_id || 'pendiente')}</code>`;
         } else if (activeBackend === 'tarkoide_sync' && summary && summary.sheets_receipt_verified) {
           cloudBox.innerHTML = `<span class="tag ok">TarkoideSync activo</span> <b>${evCount} eventos</b> sincronizados vía Drive local.`;
-        } else if (tt && tt.connected) {
+        } else if (tt && (tt.any_connected || tt.connected)) {
           cloudBox.innerHTML = `<span class="tag ok">Vía 2 · Local + TarkovTracker</span> <b>${evCount} eventos</b> en tu PC sincronizados con TarkovTracker (sin Google).`;
         } else {
           const where = (sync && sync.portable_mode) ? 'TarkoideData/local_db.json' : 'local_db.json';
@@ -2360,12 +2512,19 @@
 
         if (cfg) {
           if (cfg.default_mode) {
-            state.mode = cfg.default_mode;
-            document.getElementById('modeSelect').value = cfg.default_mode;
-            const ocrMs = document.getElementById('ocrModeSelect');
-            if (ocrMs) ocrMs.value = cfg.default_mode;
             const cfgDm = document.getElementById('cfgDefaultMode');
             if (cfgDm) cfgDm.value = cfg.default_mode;
+            if (!state.initialCfgApplied) {
+              state.mode = cfg.default_mode;
+              document.getElementById('modeSelect').value = cfg.default_mode;
+              const ocrMs = document.getElementById('ocrModeSelect');
+              if (ocrMs) ocrMs.value = cfg.default_mode;
+              const ttMs = document.getElementById('ttModeSelect');
+              if (ttMs) ttMs.value = cfg.default_mode;
+              state.initialCfgApplied = true;
+              renderAccountSlotForCurrentMode();
+              renderTrackerStatusForCurrentMode();
+            }
           }
           document.getElementById('cfgBackend').value = cfg.sync_backend || 'local';
           document.getElementById('cfgSheetId').value = cfg.spreadsheet_id || '';
@@ -2468,6 +2627,7 @@
       dot.className = 'dot warn';
       txt.textContent = 'Sincronizando...';
       try {
+        const prevKey = state.lastLiveKey;
         const res = await api('/api/actions/sync', {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
@@ -2475,12 +2635,20 @@
         });
         state.sync = res;
         state.summary = await safeApi('/api/summary');
-        if (state.summary) {
-          state.lastLiveKey = `${state.summary.snapshot_sha256 || ''}::${state.summary.total_events || 0}`;
-        }
+        const nextKey = state.summary
+          ? `${state.summary.snapshot_sha256 || ''}::${state.summary.total_events || 0}`
+          : prevKey;
+        const dataChanged = !prevKey || nextKey !== prevKey;
+        state.lastLiveKey = nextKey;
         const onb = await safeApi('/api/onboarding');
         if (onb) renderOnboardingAndClients(onb);
-        await refreshModeViews();
+        if (showToast || dataChanged || !state.prioData) {
+          if (dataChanged) state.routeCache = {};
+          await refreshModeViews();
+        } else {
+          // Zero new events on silent sync -> update header/KPIs WITHOUT wiping open UI panels!
+          renderSummary();
+        }
         if (showToast) toast('Sincronización completa: ' + res.action_taken);
       } catch (err) {
         dot.className = 'dot warn';
@@ -2920,14 +3088,18 @@
           method: 'POST',
           headers: {'Content-Type':'application/json'},
           body: JSON.stringify({
+            mode: state.mode,
             name: document.getElementById('accNameInput').value.trim(),
             prestige: Number(document.getElementById('accPrestigeInput').value || 0),
             level: Number(document.getElementById('accLevelInput').value || 0),
             faction: document.getElementById('accFactionInput').value
           })
         });
+        state.routeCache = {};
         renderAccountSlot(res);
-        toast('Cuenta actualizada: ' + (res.name || 'PMC') + ' · P' + res.prestige + ' · Nivel ' + res.level);
+        await refreshModeViews();
+        const badgeLbl = state.mode === 'PvpSeason' ? 'Seasonal' : ('P' + res.prestige);
+        toast(`Cuenta (${state.mode}) actualizada: ${res.name || 'PMC'} · ${badgeLbl} · Nivel ${res.level}`);
       } catch (err) { toast('Error al guardar cuenta: ' + err.message); }
     });
 
@@ -2940,23 +3112,28 @@
         const r = await api('/api/apps/tarkovtracker/settings', {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ auto_push: e.target.checked })
+          body: JSON.stringify({ mode: state.mode, auto_push: e.target.checked })
         });
-        toast(r.auto_push ? 'Envío automático hacia TarkovTracker activado' : 'Envío automático hacia TarkovTracker desactivado');
+        if (state.trackerModes && state.trackerModes[state.mode]) {
+          state.trackerModes[state.mode].auto_push = Boolean(r.auto_push);
+        }
+        toast(r.auto_push ? `Envío automático (${state.mode}) hacia TarkovTracker activado` : `Envío automático (${state.mode}) hacia TarkovTracker desactivado`);
       } catch (err) { toast('Error: ' + err.message); }
     });
 
     async function runTarkovTrackerSync(endpoint) {
       const host = document.getElementById('ttHostSelect').value;
       const token = document.getElementById('ttTokenInput').value.trim();
-      showLoading('Conectando con TarkovTracker...', 'Leyendo nivel, permisos y misiones (api.tarkovtracker.org)');
+      const targetMode = document.getElementById('ttModeSelect')?.value || state.mode || 'Regular';
+      showLoading(`Conectando TarkovTracker (${targetMode})...`, 'Leyendo nivel, permisos y misiones (api.tarkovtracker.org)');
       try {
         const res = await api(endpoint, {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ token, host, mode: state.mode })
+          body: JSON.stringify({ token, host, mode: targetMode })
         });
         document.getElementById('ttTokenInput').value = '';
+        window._lastTtMode = res.mode_used || targetMode;
         const p = res.progress || {};
         const alertBox = document.getElementById('ttPrestigeAlert');
         if (res.prestige_alert && res.prestige_alert.prestige_increased) {
@@ -2975,22 +3152,29 @@
         window._lastTtPush = res.push_plan || [];
         const diffs = window._lastTtDiffs;
         const pushPlan = window._lastTtPush;
+        const initChecked = diffs.filter(d => d.default_checked !== false).length;
 
         const diffBlock = diffs.length
           ? `<div class="map-block" style="margin-top:10px; border-color:var(--sand);">
               <div class="row" style="justify-content:space-between; margin-bottom:8px;">
-                <b style="color:var(--sand);">TarkovTracker → TARKOIDE (${diffs.length} para importar)</b>
-                <button class="primary" id="btnTtImport">Importar a TARKOIDE (${diffs.length})</button>
+                <b style="color:var(--sand);">TarkovTracker → TARKOIDE (${diffs.length} detectadas en ${esc(window._lastTtMode)})</b>
+                <button class="primary" id="btnTtImport">Importar seleccionadas (${initChecked})</button>
               </div>
-              <div style="font-size:12px; max-height:190px; overflow-y:auto;">
-                ${diffs.map((d, idx) => `<label style="display:flex;align-items:center;gap:8px;margin:4px 0;cursor:pointer;">
-                  <input type="checkbox" class="ttDiffChk" data-idx="${idx}" checked />
-                  <span class="tag ${d.kind === 'conflict' ? 'warn' : 'kappa'}">${d.kind === 'conflict' ? 'Desfasada' : 'Faltante'}</span>
-                  <b>${esc(d.name)}</b> <span style="color:var(--muted);">(${esc(d.trader)} · en TARKOIDE: ${esc(d.tarkoide_status)})</span>
-                </label>`).join('')}
+              <div style="font-size:12px; max-height:210px; overflow-y:auto;">
+                ${diffs.map((d, idx) => {
+                  const isInRaid = d.kind === 'in_raid_active';
+                  const chkAttr = d.default_checked === false ? '' : 'checked';
+                  const tagCls = d.kind === 'conflict' ? 'warn' : (isInRaid ? 'ok' : 'kappa');
+                  const tagTxt = d.kind === 'conflict' ? 'Desfasada' : (isInRaid ? 'In-raid (BTR/LK)' : 'Faltante');
+                  return `<label style="display:flex;align-items:center;gap:8px;margin:4px 0;cursor:pointer;">
+                    <input type="checkbox" class="ttDiffChk" data-idx="${idx}" ${chkAttr} />
+                    <span class="tag ${tagCls}">${tagTxt}</span>
+                    <b>${esc(d.name)}</b> <span style="color:var(--muted);">(${esc(d.trader)} · ${esc(d.target_status)} · en TARKOIDE: ${esc(d.tarkoide_status)})</span>
+                  </label>`;
+                }).join('')}
               </div>
             </div>`
-          : '<div class="map-block" style="margin-top:10px;"><span class="tag ok">TarkovTracker → TARKOIDE al día</span> Todas las misiones completadas en TarkovTracker ya están en TARKOIDE.</div>';
+          : `<div class="map-block" style="margin-top:10px;"><span class="tag ok">TarkovTracker → TARKOIDE al día (${esc(window._lastTtMode)})</span> Todas las misiones completadas en TarkovTracker ya están en TARKOIDE.</div>`;
 
         let pushBlock = '';
         if (!res.can_write) {
@@ -3000,7 +3184,7 @@
         } else if (pushPlan.length) {
           pushBlock = `<div class="map-block" style="margin-top:10px; border-color:var(--green);">
               <div class="row" style="justify-content:space-between; margin-bottom:8px;">
-                <b style="color:var(--green);">TARKOIDE → TarkovTracker (${pushPlan.length} para enviar)</b>
+                <b style="color:var(--green);">TARKOIDE → TarkovTracker (${pushPlan.length} para enviar · ${esc(window._lastTtMode)})</b>
                 <button class="primary" id="btnTtPush">Enviar a TarkovTracker (${pushPlan.length})</button>
               </div>
               <div style="font-size:12px; max-height:190px; overflow-y:auto;">
@@ -3012,10 +3196,10 @@
               </div>
             </div>`;
         } else {
-          pushBlock = '<div class="map-block" style="margin-top:10px;"><span class="tag ok">TARKOIDE → TarkovTracker al día</span> TarkovTracker ya refleja todas tus misiones de TARKOIDE.</div>';
+          pushBlock = `<div class="map-block" style="margin-top:10px;"><span class="tag ok">TARKOIDE → TarkovTracker al día (${esc(window._lastTtMode)})</span> TarkovTracker ya refleja todas tus misiones de TARKOIDE.</div>`;
         }
 
-        const modeNote = res.mode_used ? ` · Modo token: <b>${esc(res.mode_used)}</b>` : '';
+        const modeNote = res.mode_used ? ` · Modo vinculado: <b>${esc(res.mode_used)}</b>` : '';
         document.getElementById('ttOutput').innerHTML = `
           <div class="map-block" style="font-size:13px;">
             <b>Perfil leído:</b> ${esc(p.display_name || 'Sin nombre')} · <b>Nivel ${p.player_level || 0}</b> ${p.faction ? ('· ' + esc(p.faction)) : ''}${modeNote}<br/>
@@ -3027,6 +3211,12 @@
 
         const btnImp = document.getElementById('btnTtImport');
         if (btnImp) {
+          document.querySelectorAll('.ttDiffChk').forEach(cb => {
+            cb.addEventListener('change', () => {
+              const n = document.querySelectorAll('.ttDiffChk:checked').length;
+              btnImp.textContent = `Importar seleccionadas (${n})`;
+            });
+          });
           btnImp.addEventListener('click', async () => {
             const chosen = Array.from(document.querySelectorAll('.ttDiffChk:checked'))
               .map(cb => window._lastTtDiffs[Number(cb.dataset.idx)])
@@ -3037,9 +3227,10 @@
               const applied = await api('/api/actions/ocr-apply', {
                 method: 'POST',
                 headers: {'Content-Type':'application/json'},
-                body: JSON.stringify({ mode: res.mode_used || state.mode, updates: chosen, dry_run: false })
+                body: JSON.stringify({ mode: res.mode_used || targetMode, updates: chosen, dry_run: false })
               });
-              toast(`¡Importadas +${applied.applied_count} misiones desde TarkovTracker!`);
+              state.routeCache = {};
+              toast(`¡Importadas +${applied.applied_count} misiones desde TarkovTracker (${res.mode_used || targetMode})!`);
               await loadAll();
               hideLoading();
               runTarkovTrackerSync('/api/apps/tarkovtracker/sync');
@@ -3057,15 +3248,15 @@
               .map(cb => window._lastTtPush[Number(cb.dataset.idx)])
               .filter(Boolean);
             if (!chosen.length) { toast('Seleccioná al menos 1 misión para enviar'); return; }
-            showLoading('Enviando progreso hacia TarkovTracker...', `Actualizando ${chosen.length} misiones vía api.tarkovtracker.org`);
+            showLoading(`Enviando progreso (${window._lastTtMode}) hacia TarkovTracker...`, `Actualizando ${chosen.length} misiones vía api.tarkovtracker.org`);
             try {
               const lvl = Number(document.getElementById('accLevelInput').value || 0);
               const pushed = await api('/api/apps/tarkovtracker/push', {
                 method: 'POST',
                 headers: {'Content-Type':'application/json'},
-                body: JSON.stringify({ updates: chosen, level: lvl >= 1 ? lvl : null })
+                body: JSON.stringify({ mode: window._lastTtMode || targetMode, updates: chosen, level: lvl >= 1 ? lvl : null })
               });
-              toast(`¡Enviadas ${pushed.pushed_tasks} misiones hacia TarkovTracker!`);
+              toast(`¡Enviadas ${pushed.pushed_tasks} misiones hacia TarkovTracker (${window._lastTtMode})!`);
               hideLoading();
               runTarkovTrackerSync('/api/apps/tarkovtracker/sync');
             } catch (err) {
@@ -3075,9 +3266,9 @@
           });
         }
         await loadAll();
-        toast('TarkovTracker sincronizado');
+        toast(`TarkovTracker (${window._lastTtMode}) sincronizado`);
       } catch (err) {
-        toast('TarkovTracker: ' + err.message);
+        toast('TarkovTracker: ' + err.message, 'error');
       } finally {
         hideLoading();
       }
@@ -3087,10 +3278,14 @@
     document.getElementById('btnTtRefresh').addEventListener('click', () => runTarkovTrackerSync('/api/apps/tarkovtracker/sync'));
     document.getElementById('btnTtDisconnect').addEventListener('click', async () => {
       try {
-        await api('/api/apps/tarkovtracker/disconnect', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
+        await api('/api/apps/tarkovtracker/disconnect', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ mode: state.mode })
+        });
         document.getElementById('ttOutput').innerHTML = '';
         document.getElementById('ttPrestigeAlert').style.display = 'none';
-        toast('TarkovTracker desconectado');
+        toast(`TarkovTracker (${state.mode}) desconectado`);
         await loadAll();
       } catch (err) { toast('Error: ' + err.message); }
     });
@@ -3230,6 +3425,7 @@
         const prevEvents = Number((state.lastLiveKey.split('::')[1]) || 0);
         const delta = Math.max(0, Number(ls.total_events || 0) - prevEvents);
         state.lastLiveKey = nextKey;
+        state.routeCache = {};
         const [summary, sync] = await Promise.all([safeApi('/api/summary'), safeApi('/api/sync-status')]);
         if (summary) state.summary = summary;
         if (sync) state.sync = sync;

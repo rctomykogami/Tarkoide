@@ -785,11 +785,24 @@ def read_account_profile_from_sheet(
         mode_reset_at["Regular"] = out["reset_regular"]
     if out.get("reset_pvpseason"):
         mode_reset_at["PvpSeason"] = out["reset_pvpseason"]
-    res_prof: Dict[str, Any] = {
+    reg_prof = {
         "name": out.get("account_name", ""),
         "level": int(out["account_level"]) if out.get("account_level", "").isdigit() else 0,
         "prestige": int(out["account_prestige"]) if out.get("account_prestige", "").isdigit() else 0,
         "faction": out.get("account_faction", ""),
+    }
+    szn_prof = {
+        "name": out.get("szn_account_name", ""),
+        "level": int(out["szn_account_level"]) if out.get("szn_account_level", "").isdigit() else 0,
+        "prestige": int(out["szn_account_prestige"]) if out.get("szn_account_prestige", "").isdigit() else 0,
+        "faction": out.get("szn_account_faction", ""),
+    }
+    res_prof: Dict[str, Any] = {
+        **reg_prof,
+        "profiles": {
+            "Regular": reg_prof,
+            "PvpSeason": szn_prof,
+        },
     }
     if mode_reset_at:
         res_prof["mode_reset_at"] = mode_reset_at
@@ -805,8 +818,9 @@ def write_account_profile_to_sheet(
     faction: str,
     api_fn: Any = None,
     mode_reset_at: Optional[Dict[str, str]] = None,
+    mode_profiles: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """Persist portable PMC profile metadata to `T2_Perfil` so any new PC restores it automatically."""
+    """Persist portable PMC profile metadata (Regular + PvpSeason) to `T2_Perfil`."""
     call = api_fn or _api_request
     ensure_canonical_tabs(
         access_token,
@@ -815,13 +829,26 @@ def write_account_profile_to_sheet(
         api_fn=call,
     )
     now_utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    reg = (mode_profiles or {}).get("Regular") or {}
+    reg_name = str(reg.get("name") if reg.get("name") is not None else name)
+    reg_level = int(reg.get("level") if reg.get("level") is not None else (level or 0))
+    reg_prestige = int(reg.get("prestige") if reg.get("prestige") is not None else (prestige or 0))
+    reg_faction = str(reg.get("faction") if reg.get("faction") is not None else faction)
     rows = [
         ["Clave", "Valor", "ActualizadoUTC"],
-        ["account_name", sanitize_cell_value(name), now_utc],
-        ["account_level", str(max(0, int(level or 0))), now_utc],
-        ["account_prestige", str(max(0, int(prestige or 0))), now_utc],
-        ["account_faction", sanitize_cell_value(faction), now_utc],
+        ["account_name", sanitize_cell_value(reg_name), now_utc],
+        ["account_level", str(max(0, reg_level)), now_utc],
+        ["account_prestige", str(max(0, reg_prestige)), now_utc],
+        ["account_faction", sanitize_cell_value(reg_faction), now_utc],
     ]
+    szn = (mode_profiles or {}).get("PvpSeason")
+    if isinstance(szn, dict) and any(
+        (szn.get("name"), int(szn.get("level") or 0), int(szn.get("prestige") or 0), szn.get("faction"))
+    ):
+        rows.append(["szn_account_name", sanitize_cell_value(str(szn.get("name") or "")), now_utc])
+        rows.append(["szn_account_level", str(max(0, int(szn.get("level") or 0))), now_utc])
+        rows.append(["szn_account_prestige", str(max(0, int(szn.get("prestige") or 0))), now_utc])
+        rows.append(["szn_account_faction", sanitize_cell_value(str(szn.get("faction") or "")), now_utc])
     if mode_reset_at is not None:
         rows.append(["reset_regular", sanitize_cell_value(str(mode_reset_at.get("Regular") or "")), now_utc])
         rows.append(["reset_pvpseason", sanitize_cell_value(str(mode_reset_at.get("PvpSeason") or "")), now_utc])

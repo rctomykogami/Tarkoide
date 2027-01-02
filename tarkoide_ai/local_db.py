@@ -424,6 +424,7 @@ def export_local_db_backup(
     profile: Optional[Dict[str, Any]] = None,
     fallback_events: Optional[List[Dict[str, Any]]] = None,
     mode_reset_at: Optional[Dict[str, str]] = None,
+    mode_profiles: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Build a self-contained portable JSON backup document for sharing or migrating across PCs."""
     snap = load_local_db_snapshot(app_dir, create_empty_fallback=False)
@@ -437,6 +438,7 @@ def export_local_db_backup(
         "TotalEventos": len(events),
         "BackupSHA256": sha256_bytes(canonical),
         "PerfilPMC": dict(profile or {}),
+        "PerfilesPorModo": dict(mode_profiles or {}),
         "ModeResetAt": dict(mode_reset_at or {}),
         "Eventos": events,
     }
@@ -486,6 +488,15 @@ def import_local_db_backup(
         if isinstance(backup_doc.get("PerfilPMC"), dict)
         else {}
     )
+    restored_mode_profiles = (
+        {
+            str(k): dict(v)
+            for k, v in backup_doc["PerfilesPorModo"].items()
+            if k in ("Regular", "PvpSeason") and isinstance(v, dict)
+        }
+        if isinstance(backup_doc.get("PerfilesPorModo"), dict)
+        else {}
+    )
     restored_resets = (
         {
             str(k): str(v).strip()
@@ -502,6 +513,7 @@ def import_local_db_backup(
         "total_events_after": len(combined_events),
         "local_db_path": str(local_db_file_path(app_dir)),
         "restored_profile": restored_profile,
+        "restored_mode_profiles": restored_mode_profiles,
         "restored_mode_reset_at": restored_resets,
         "dry_run": dry_run,
     }

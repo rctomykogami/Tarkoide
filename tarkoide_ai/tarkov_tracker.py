@@ -49,53 +49,126 @@ def token_file_path(app_dir: Optional[Path] = None) -> Path:
     return (app_dir or default_app_data_dir()) / "tarkovtracker_token.json"
 
 
+def _normalize_tt_entry(raw: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(raw, dict):
+        return None
+    tok = str(raw.get("token") or "").strip()
+    if not tok:
+        return None
+    host = str(raw.get("host") or "tarkovtracker.org").strip()
+    if host not in ALLOWED_HOSTS:
+        host = "tarkovtracker.org"
+    out: Dict[str, Any] = {
+        "token": tok,
+        "host": host,
+        "permissions": list(raw.get("permissions") or []),
+        "game_mode": str(raw.get("game_mode") or ""),
+    }
+    note_val = str(raw.get("note") or "").strip()
+    if note_val:
+        out["note"] = note_val
+    return out
+
+
+def _normalize_tt_mode_slot(mode: Optional[str]) -> str:
+    low = str(mode or "").strip().lower()
+    if low in ("pvpseason", "pvp-season", "seasonal", "szn"):
+        return "PvpSeason"
+    return "Regular"
+
+
+def load_all_tracker_tokens(
+    app_dir: Optional[Path] = None,
+) -> Dict[str, Optional[Dict[str, Any]]]:
+    """Load per-mode TarkovTracker tokens (`Regular` and `PvpSeason`), migrating v1 flat files transparently."""
+    out: Dict[str, Optional[Dict[str, Any]]] = {"Regular": None, "PvpSeason": None}
+    path = token_file_path(app_dir)
+    if not path.is_file():
+        return out
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return out
+        modes_raw = data.get("modes")
+        if isinstance(modes_raw, dict):
+            for mk in ("Regular", "PvpSeason"):
+                out[mk] = _normalize_tt_entry(modes_raw.get(mk))
+            return out
+        # Legacy v1 flat token file
+        legacy = _normalize_tt_entry(data)
+        if legacy is not None:
+            mapped = TRACKER_MODE_TO_TARKOIDE.get(legacy["game_mode"].lower(), "Regular")
+            slot = "PvpSeason" if mapped == "PvpSeason" else "Regular"
+            out[slot] = legacy
+        return out
+    except (OSError, json.JSONDecodeError, TypeError):
+        return out
+
+
 def save_tracker_token(
     token: str,
     host: str = "tarkovtracker.org",
     permissions: Optional[List[str]] = None,
     game_mode: str = "",
     app_dir: Optional[Path] = None,
+    mode: Optional[str] = None,
+    note: str = "",
 ) -> Path:
     clean_host = host if host in ALLOWED_HOSTS else "tarkovtracker.org"
+    slot = _normalize_tt_mode_slot(mode or TRACKER_MODE_TO_TARKOIDE.get(str(game_mode or "").lower(), "Regular"))
+    existing = load_all_tracker_tokens(app_dir)
+    entry: Dict[str, Any] = {
+        "token": token.strip(),
+        "host": clean_host,
+        "permissions": list(permissions) if permissions is not None else [],
+        "game_mode": str(game_mode or "").lower(),
+        "note": str(note or ""),
+    }
+    existing[slot] = entry
+    modes_clean = {k: v for k, v in existing.items() if v is not None}
     path = token_file_path(app_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload: Dict[str, Any] = {"token": token.strip(), "host": clean_host}
-    if permissions is not None:
-        payload["permissions"] = list(permissions)
-    if game_mode:
-        payload["game_mode"] = str(game_mode).lower()
+    payload: Dict[str, Any] = {"schema_version": 2, "modes": modes_clean}
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     tmp.replace(path)
     return path
 
 
-def load_tracker_token(app_dir: Optional[Path] = None) -> Optional[Dict[str, Any]]:
-    path = token_file_path(app_dir)
-    if not path.is_file():
-        return None
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        tok = str(data.get("token") or "").strip()
-        host = str(data.get("host") or "tarkovtracker.org").strip()
-        if not tok:
-            return None
-        if host not in ALLOWED_HOSTS:
-            host = "tarkovtracker.org"
-        return {
-            "token": tok,
-            "host": host,
-            "permissions": list(data.get("permissions") or []),
-            "game_mode": str(data.get("game_mode") or ""),
-        }
-    except (OSError, json.JSONDecodeError, TypeError):
-        return None
+def load_tracker_token(
+    app_dir: Optional[Path] = None,
+    mode: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    all_toks = load_all_tracker_tokens(app_dir)
+    if mode is not None:
+        return all_toks.get(_normalize_tt_mode_slot(mode))
+    return all_toks.get("Regular") or all_toks.get("PvpSeason")
 
 
-def clear_tracker_token(app_dir: Optional[Path] = None) -> None:
+def clear_tracker_token(
+    app_dir: Optional[Path] = None,
+    mode: Optional[str] = None,
+) -> None:
     path = token_file_path(app_dir)
-    if path.exists():
-        path.unlink(missing_ok=True)
+    if mode is None:
+        if path.exists():
+            path.unlink(missing_ok=True)
+        return
+    slot = _normalize_tt_mode_slot(mode)
+    existing = load_all_tracker_tokens(app_dir)
+    existing[slot] = None
+    remaining = {k: v for k, v in existing.items() if v is not None}
+    if not remaining:
+        if path.exists():
+            path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(
+        json.dumps({"schema_version": 2, "modes": remaining}, indent=2),
+        encoding="utf-8",
+    )
+    tmp.replace(path)
 
 
 def _tracker_request(
@@ -285,18 +358,23 @@ def fetch_tracker_account_and_progress(
     return parsed
 
 
+IN_RAID_DIALOGUE_TRADERS = {"btr driver", "lightkeeper"}
+
+
 def compare_tracker_with_current_progress(
     tracker_progress: Dict[str, Any],
     current_quests: Sequence[Dict[str, Any]],
     catalog: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
-    """Compare TarkovTracker completed quests -> TARKOIDE (candidates to import)."""
+    """Compare TarkovTracker completed quests (and in-raid BTR/Lightkeeper active quests) -> TARKOIDE."""
     by_id = {str(q.get("quest_id") or "").lower(): str(q.get("status") or "") for q in current_quests}
     cat = catalog or {}
     diffs: List[Dict[str, Any]] = []
+    seen: Set[str] = set()
 
     for qid in tracker_progress.get("completed_task_ids") or []:
         cid = str(qid).lower()
+        seen.add(cid)
         curr = by_id.get(cid)
         if curr == "Completada":
             continue
@@ -312,10 +390,40 @@ def compare_tracker_with_current_progress(
                 "tarkoide_status": curr or "Sin registro",
                 "target_status": "Completada",
                 "kind": "conflict" if curr is not None else "missing_in_tarkoide",
+                "default_checked": True,
             }
         )
 
-    diffs.sort(key=lambda d: (0 if d["kind"] == "conflict" else 1, d["trader"], d["name"]))
+    # EFT does not write push-notification logs for in-raid NPCs (BTR Driver / Lightkeeper).
+    # Surface them as optional opt-in candidates when TarkovTracker marks them active!
+    for qid in tracker_progress.get("active_task_ids") or []:
+        cid = str(qid).lower()
+        if cid in seen:
+            continue
+        curr = by_id.get(cid)
+        if curr in ("Activa", "Completada"):
+            continue
+        task = cat.get(cid) or {}
+        trader = str((task.get("trader") or {}).get("name") or "")
+        if trader.strip().lower() not in IN_RAID_DIALOGUE_TRADERS:
+            continue
+        seen.add(cid)
+        name = str(task.get("name") or cid)
+        diffs.append(
+            {
+                "quest_id": cid,
+                "name": name,
+                "trader": trader,
+                "source_status": f"In-raid ({trader} · TarkovTracker)",
+                "tarkoide_status": curr or "Sin registro",
+                "target_status": "Aceptada",
+                "kind": "in_raid_active",
+                "default_checked": False,
+            }
+        )
+
+    kind_order = {"conflict": 0, "missing_in_tarkoide": 1, "in_raid_active": 2}
+    diffs.sort(key=lambda d: (kind_order.get(d["kind"], 9), d["trader"], d["name"]))
     return diffs
 
 

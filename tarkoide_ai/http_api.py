@@ -14,6 +14,7 @@ Security guarantees:
 from __future__ import annotations
 
 import csv
+import html as _html
 import io
 import json
 import os
@@ -36,9 +37,14 @@ from .ai_connectors import (
 from .config import (
     TarkoideConfig,
     default_app_data_dir,
+    get_mode_account_profile,
+    get_mode_tt_auto_push,
     is_portable_mode,
     load_config,
+    normalize_tarkoide_mode,
     save_config,
+    set_mode_account_profile,
+    set_mode_tt_auto_push,
 )
 from .consolidator import TarkoideConsolidator
 from .google_cloud import (
@@ -90,6 +96,7 @@ from .tarkov_tracker import (
     compute_push_plan_to_tracker,
     detect_prestige_change,
     fetch_tracker_account_and_progress,
+    load_all_tracker_tokens,
     load_tracker_token,
     push_level_to_tracker,
     push_tasks_to_tracker,
@@ -601,12 +608,18 @@ def create_http_server(
             "app_data_dir": str(default_app_data_dir()),
         }
 
+    def _all_mode_profiles(cfg: TarkoideConfig) -> Dict[str, Dict[str, Any]]:
+        return {
+            "Regular": get_mode_account_profile(cfg, "Regular"),
+            "PvpSeason": get_mode_account_profile(cfg, "PvpSeason"),
+        }
+
     def _sync_portable_pmc_profile(
         cfg: TarkoideConfig,
         access_token: Optional[str] = None,
         prefer_push: bool = False,
     ) -> Optional[Dict[str, Any]]:
-        """Keep PMC Name/Level/Prestige/Faction & per-mode cycle resets synced via T2_Perfil."""
+        """Keep per-mode PMC Name/Level/Prestige/Faction & cycle resets synced via T2_Perfil."""
         if not cfg.spreadsheet_id:
             return None
         try:
@@ -615,39 +628,53 @@ def create_http_server(
                 if load_saved_tokens() is None:
                     return None
                 tok = get_valid_access_token(cfg.google_client_id, cfg.google_client_secret)
+            profs = _all_mode_profiles(cfg)
+            reg_p = profs["Regular"]
+            szn_p = profs["PvpSeason"]
+            has_any_local = bool(
+                reg_p["name"]
+                or reg_p["level"] > 0
+                or reg_p["prestige"] > 0
+                or szn_p["name"]
+                or szn_p["level"] > 0
+                or szn_p["prestige"] > 0
+                or cfg.mode_reset_at
+            )
             if prefer_push:
-                if (
-                    cfg.account_name
-                    or cfg.account_level > 0
-                    or cfg.account_prestige > 0
-                    or cfg.mode_reset_at
-                ):
+                if has_any_local:
                     return write_account_profile_to_sheet(
                         access_token=tok,
                         spreadsheet_id=cfg.spreadsheet_id,
-                        name=cfg.account_name,
-                        level=cfg.account_level,
-                        prestige=cfg.account_prestige,
-                        faction=cfg.account_faction,
+                        name=reg_p["name"],
+                        level=reg_p["level"],
+                        prestige=reg_p["prestige"],
+                        faction=reg_p["faction"],
                         mode_reset_at=cfg.mode_reset_at if cfg.mode_reset_at else None,
+                        mode_profiles=profs,
                     )
                 return None
             remote_prof = read_account_profile_from_sheet(tok, cfg.spreadsheet_id)
             remote_resets = remote_prof.get("mode_reset_at") if isinstance(remote_prof, dict) else None
+            remote_modes = remote_prof.get("profiles") if isinstance(remote_prof, dict) else None
             changed_local = False
             if remote_prof:
-                if remote_prof.get("name") and not cfg.account_name:
-                    cfg.account_name = str(remote_prof["name"])
-                    changed_local = True
-                if int(remote_prof.get("level") or 0) > int(cfg.account_level or 0):
-                    cfg.account_level = int(remote_prof["level"])
-                    changed_local = True
-                if int(remote_prof.get("prestige") or 0) > int(cfg.account_prestige or 0):
-                    cfg.account_prestige = int(remote_prof["prestige"])
-                    changed_local = True
-                if remote_prof.get("faction") and not cfg.account_faction:
-                    cfg.account_faction = str(remote_prof["faction"])
-                    changed_local = True
+                for mk in ("Regular", "PvpSeason"):
+                    rp = (remote_modes or {}).get(mk) if isinstance(remote_modes, dict) else (remote_prof if mk == "Regular" else None)
+                    if not isinstance(rp, dict):
+                        continue
+                    lp = get_mode_account_profile(cfg, mk)
+                    upd_kwargs: Dict[str, Any] = {}
+                    if rp.get("name") and not lp["name"]:
+                        upd_kwargs["name"] = str(rp["name"])
+                    if int(rp.get("level") or 0) > int(lp["level"] or 0):
+                        upd_kwargs["level"] = int(rp["level"])
+                    if int(rp.get("prestige") or 0) > int(lp["prestige"] or 0):
+                        upd_kwargs["prestige"] = int(rp["prestige"])
+                    if rp.get("faction") and not lp["faction"]:
+                        upd_kwargs["faction"] = str(rp["faction"])
+                    if upd_kwargs:
+                        set_mode_account_profile(cfg, mk, **upd_kwargs)
+                        changed_local = True
                 if isinstance(remote_resets, dict):
                     merged_r = dict(cfg.mode_reset_at or {})
                     for mk in ("Regular", "PvpSeason"):
@@ -661,50 +688,58 @@ def create_http_server(
                 if changed_local:
                     save_config(cfg)
                     return {"restored_from_cloud": True, **remote_prof}
-            if not remote_prof and (cfg.account_name or cfg.account_level > 0 or cfg.mode_reset_at):
+            if not remote_prof and has_any_local:
                 return write_account_profile_to_sheet(
                     access_token=tok,
                     spreadsheet_id=cfg.spreadsheet_id,
-                    name=cfg.account_name,
-                    level=cfg.account_level,
-                    prestige=cfg.account_prestige,
-                    faction=cfg.account_faction,
+                    name=reg_p["name"],
+                    level=reg_p["level"],
+                    prestige=reg_p["prestige"],
+                    faction=reg_p["faction"],
                     mode_reset_at=cfg.mode_reset_at if cfg.mode_reset_at else None,
+                    mode_profiles=profs,
                 )
         except Exception:  # noqa: BLE001
             return None
         return None
 
     def _maybe_auto_push_tarkovtracker(cfg: TarkoideConfig) -> Optional[int]:
-        """Optional opt-in background push of new verified quests to TarkovTracker (never breaks sync)."""
-        if not cfg.tarkovtracker_auto_push:
-            return None
-        saved_tt = load_tracker_token()
-        if not saved_tt or "WP" not in (saved_tt.get("permissions") or []):
-            return None
-        try:
-            prog = fetch_tracker_account_and_progress(
-                token=saved_tt["token"], host=saved_tt["host"]
-            )
-            if not prog.get("can_write"):
-                return None
-            tmode = prog.get("mapped_tarkoide_mode") or cfg.default_mode or "Regular"
-            c_now = _load()
-            curr = c_now.list_quests(mode=tmode, limit=500)
-            cat = load_rich_catalog_cached_only(
-                "pvp-season" if tmode == "PvpSeason" else "regular",
-                cache_dir=cache_dir,
-            )
-            valid_ids = {str(k).lower() for k in (cat or {}).keys()} if cat else None
-            plan = compute_push_plan_to_tracker(curr, prog, valid_catalog_ids=valid_ids)
-            if not plan:
-                return 0
-            res_p = push_tasks_to_tracker(
-                token=saved_tt["token"], updates=plan, host=saved_tt["host"]
-            )
-            return int(res_p.get("pushed_count", 0))
-        except Exception:  # noqa: BLE001
-            return None
+        """Optional opt-in background push of new verified quests per mode to TarkovTracker."""
+        all_toks = load_all_tracker_tokens()
+        total_pushed = 0
+        any_attempted = False
+        c_now = None
+        for tmode in ("Regular", "PvpSeason"):
+            if not get_mode_tt_auto_push(cfg, tmode):
+                continue
+            saved_tt = all_toks.get(tmode)
+            if not saved_tt or "WP" not in (saved_tt.get("permissions") or []):
+                continue
+            any_attempted = True
+            try:
+                prog = fetch_tracker_account_and_progress(
+                    token=saved_tt["token"], host=saved_tt["host"]
+                )
+                if not prog.get("can_write"):
+                    continue
+                if c_now is None:
+                    c_now = _load()
+                curr = c_now.list_quests(mode=tmode, limit=500)
+                cat = load_rich_catalog_cached_only(
+                    "pvp-season" if tmode == "PvpSeason" else "regular",
+                    cache_dir=cache_dir,
+                )
+                valid_ids = {str(k).lower() for k in (cat or {}).keys()} if cat else None
+                plan = compute_push_plan_to_tracker(curr, prog, valid_catalog_ids=valid_ids)
+                if not plan:
+                    continue
+                res_p = push_tasks_to_tracker(
+                    token=saved_tt["token"], updates=plan, host=saved_tt["host"]
+                )
+                total_pushed += int(res_p.get("pushed_count", 0))
+            except Exception:  # noqa: BLE001
+                continue
+        return total_pushed if any_attempted else None
 
     class TarkoideRequestHandler(BaseHTTPRequestHandler):
         server_version = f"TarkoideAI/{__version__}"
@@ -769,8 +804,21 @@ def create_http_server(
                         else Path(__file__).resolve().parent / "ui" / "index.html"
                     )
                     if ui_file.is_file():
-                        html = ui_file.read_text(encoding="utf-8").replace(
-                            "__TARKOIDE_VERSION__", f"v{__version__}"
+                        cfg_ui = load_config()
+                        init_mode = normalize_tarkoide_mode(cfg_ui.default_mode)
+                        init_prof = get_mode_account_profile(cfg_ui, init_mode)
+                        init_name = _html.escape(init_prof["name"] or ("PMC Seasonal" if init_mode == "PvpSeason" else "Cuenta PMC"))
+                        init_prestige = "SZN" if init_mode == "PvpSeason" else f"P{int(init_prof['prestige'] or 0)}"
+                        init_lvl = f"Nivel {int(init_prof['level'])}" if int(init_prof["level"] or 0) > 0 else "Nivel —"
+                        html = (
+                            ui_file.read_text(encoding="utf-8")
+                            .replace("__TARKOIDE_VERSION__", f"v{__version__}")
+                            .replace("__TARKOIDE_DEFAULT_MODE__", init_mode)
+                            .replace("__TARKOIDE_SEL_REGULAR__", " selected" if init_mode == "Regular" else "")
+                            .replace("__TARKOIDE_SEL_PVPSEASON__", " selected" if init_mode == "PvpSeason" else "")
+                            .replace("__TARKOIDE_INIT_ACC_NAME__", init_name)
+                            .replace("__TARKOIDE_INIT_ACC_PRESTIGE__", init_prestige)
+                            .replace("__TARKOIDE_INIT_ACC_LEVEL__", init_lvl)
                         )
                         self._send_bytes(
                             HTTPStatus.OK,
@@ -862,7 +910,8 @@ def create_http_server(
                 if path == "/api/onboarding":
                     cfg = load_config()
                     tok = load_saved_tokens()
-                    tt_saved = load_tracker_token()
+                    tt_all = load_all_tracker_tokens()
+                    tt_any = any(v is not None for v in tt_all.values())
                     sync_found = find_sync_folder(sync_dir or cfg.sync_dir or None)
                     logs_found = find_eft_logs_root(logs_dir or cfg.logs_dir or None)
                     ai_clients = detect_ai_clients()
@@ -887,7 +936,7 @@ def create_http_server(
                                 if google_ready
                                 else ("tarkoide_sync" if sync_found else "local")
                             ),
-                            "tarkovtracker_connected": tt_saved is not None,
+                            "tarkovtracker_connected": tt_any,
                             "portable_mode": is_portable_mode(),
                             "eft_detected": logs_found is not None,
                             "eft_logs_dir": str(logs_found) if logs_found else None,
@@ -945,13 +994,20 @@ def create_http_server(
 
                 if path == "/api/account":
                     cfg = load_config()
+                    req_mode = normalize_tarkoide_mode(
+                        (qs.get("mode") or [cfg.default_mode])[0]
+                    )
+                    profs = _all_mode_profiles(cfg)
+                    cur_p = profs[req_mode]
                     self._send_json(
                         HTTPStatus.OK,
                         {
-                            "name": cfg.account_name,
-                            "level": cfg.account_level,
-                            "prestige": cfg.account_prestige,
-                            "faction": cfg.account_faction,
+                            "mode": req_mode,
+                            "name": cur_p["name"],
+                            "level": cur_p["level"],
+                            "prestige": cur_p["prestige"],
+                            "faction": cur_p["faction"],
+                            "profiles": profs,
                         },
                     )
                     return
@@ -994,20 +1050,35 @@ def create_http_server(
 
                 if path == "/api/apps/tarkovtracker/status":
                     cfg = load_config()
-                    saved_tt = load_tracker_token()
-                    perms = list((saved_tt or {}).get("permissions") or [])
+                    req_mode = normalize_tarkoide_mode(
+                        (qs.get("mode") or [cfg.default_mode])[0]
+                    )
+                    all_toks = load_all_tracker_tokens()
+                    modes_payload: Dict[str, Any] = {}
+                    for mk in ("Regular", "PvpSeason"):
+                        t_entry = all_toks.get(mk)
+                        p_list = list((t_entry or {}).get("permissions") or [])
+                        mp = get_mode_account_profile(cfg, mk)
+                        modes_payload[mk] = {
+                            "mode": mk,
+                            "connected": t_entry is not None,
+                            "host": (t_entry or {}).get("host") or cfg.tarkovtracker_host or "tarkovtracker.org",
+                            "can_write": "WP" in p_list,
+                            "token_game_mode": (t_entry or {}).get("game_mode") or "",
+                            "token_note": (t_entry or {}).get("note") or "",
+                            "auto_push": get_mode_tt_auto_push(cfg, mk),
+                            "account_name": mp["name"],
+                            "account_level": mp["level"],
+                            "account_prestige": mp["prestige"],
+                            "account_faction": mp["faction"],
+                        }
+                    cur_tt = modes_payload[req_mode]
                     self._send_json(
                         HTTPStatus.OK,
                         {
-                            "connected": saved_tt is not None,
-                            "host": (saved_tt or {}).get("host") or cfg.tarkovtracker_host or "tarkovtracker.org",
-                            "can_write": "WP" in perms,
-                            "token_game_mode": (saved_tt or {}).get("game_mode") or "",
-                            "auto_push": bool(cfg.tarkovtracker_auto_push),
-                            "account_name": cfg.account_name,
-                            "account_level": cfg.account_level,
-                            "account_prestige": cfg.account_prestige,
-                            "account_faction": cfg.account_faction,
+                            **cur_tt,
+                            "any_connected": any(m["connected"] for m in modes_payload.values()),
+                            "modes": modes_payload,
                         },
                     )
                     return
@@ -1017,16 +1088,12 @@ def create_http_server(
 
                     cfg = load_config()
                     c_now = _load()
-                    profile_meta = {
-                        "name": cfg.account_name,
-                        "level": cfg.account_level,
-                        "prestige": cfg.account_prestige,
-                        "faction": cfg.account_faction,
-                    }
+                    profs = _all_mode_profiles(cfg)
                     doc = export_local_db_backup(
-                        profile=profile_meta,
+                        profile=profs["Regular"],
                         fallback_events=c_now.snapshot.events,
                         mode_reset_at=cfg.mode_reset_at,
+                        mode_profiles=profs,
                     )
                     stamp = _time.strftime("%Y%m%d-%H%M")
                     raw_b = json.dumps(doc, ensure_ascii=False, indent=2).encode("utf-8")
@@ -1551,21 +1618,29 @@ def create_http_server(
                         backup_doc = json.loads(Path(picked).read_text(encoding="utf-8-sig"))
                     res_imp = import_local_db_backup(backup_doc, dry_run=dry)
                     restored_prof = res_imp.get("restored_profile") or {}
+                    restored_mode_profs = res_imp.get("restored_mode_profiles") or {}
                     restored_resets = res_imp.get("restored_mode_reset_at") or {}
-                    if not dry and (restored_prof or restored_resets):
+                    if not dry and (restored_prof or restored_mode_profs or restored_resets):
                         prof_changed = False
-                        if restored_prof.get("name") and not cfg.account_name:
-                            cfg.account_name = str(restored_prof["name"])
-                            prof_changed = True
-                        if int(restored_prof.get("level") or 0) > int(cfg.account_level or 0):
-                            cfg.account_level = int(restored_prof["level"])
-                            prof_changed = True
-                        if int(restored_prof.get("prestige") or 0) > int(cfg.account_prestige or 0):
-                            cfg.account_prestige = int(restored_prof["prestige"])
-                            prof_changed = True
-                        if restored_prof.get("faction") and not cfg.account_faction:
-                            cfg.account_faction = str(restored_prof["faction"])
-                            prof_changed = True
+                        for mk in ("Regular", "PvpSeason"):
+                            rp = restored_mode_profs.get(mk) if isinstance(restored_mode_profs, dict) else None
+                            if not isinstance(rp, dict) and mk == "Regular" and isinstance(restored_prof, dict):
+                                rp = restored_prof
+                            if not isinstance(rp, dict):
+                                continue
+                            lp = get_mode_account_profile(cfg, mk)
+                            upd_k: Dict[str, Any] = {}
+                            if rp.get("name") and not lp["name"]:
+                                upd_k["name"] = str(rp["name"])
+                            if int(rp.get("level") or 0) > int(lp["level"] or 0):
+                                upd_k["level"] = int(rp["level"])
+                            if int(rp.get("prestige") or 0) > int(lp["prestige"] or 0):
+                                upd_k["prestige"] = int(rp["prestige"])
+                            if rp.get("faction") and not lp["faction"]:
+                                upd_k["faction"] = str(rp["faction"])
+                            if upd_k:
+                                set_mode_account_profile(cfg, mk, **upd_k)
+                                prof_changed = True
                         if isinstance(restored_resets, dict):
                             merged_r = dict(cfg.mode_reset_at or {})
                             for mk in ("Regular", "PvpSeason"):
@@ -1632,10 +1707,14 @@ def create_http_server(
                         }
                     )
                     cfg.mode_reset_history = hist[-30:]
-                    if inc_prestige:
-                        cfg.account_prestige = min(20, int(cfg.account_prestige or 0) + 1)
-                    if reset_level:
-                        cfg.account_level = 1
+                    if inc_prestige or reset_level:
+                        cur_reg = get_mode_account_profile(cfg, "Regular")
+                        set_mode_account_profile(
+                            cfg,
+                            "Regular",
+                            prestige=(min(20, int(cur_reg["prestige"] or 0) + 1) if inc_prestige else None),
+                            level=(1 if reset_level else None),
+                        )
                     save_config(cfg)
 
                     # 3. Sync portable profile + refresh VistaIA/Drive MD if Google Sheets is active
@@ -1709,36 +1788,35 @@ def create_http_server(
 
                 if path == "/api/account":
                     cfg = load_config()
-                    if "name" in req_obj:
-                        cfg.account_name = str(req_obj["name"] or "").strip()[:32]
-                    if "faction" in req_obj:
-                        cfg.account_faction = str(req_obj["faction"] or "").strip()[:16]
-                    if "level" in req_obj:
-                        try:
-                            cfg.account_level = max(0, min(79, int(req_obj["level"] or 0)))
-                        except (TypeError, ValueError):
-                            pass
-                    if "prestige" in req_obj:
-                        try:
-                            cfg.account_prestige = max(0, min(20, int(req_obj["prestige"] or 0)))
-                        except (TypeError, ValueError):
-                            pass
+                    target_m = normalize_tarkoide_mode(req_obj.get("mode") or "Regular")
+                    upd = set_mode_account_profile(
+                        cfg,
+                        target_m,
+                        name=req_obj["name"] if "name" in req_obj else None,
+                        faction=req_obj["faction"] if "faction" in req_obj else None,
+                        level=req_obj["level"] if "level" in req_obj else None,
+                        prestige=req_obj["prestige"] if "prestige" in req_obj else None,
+                    )
                     save_config(cfg)
                     _sync_portable_pmc_profile(cfg, prefer_push=True)
                     self._send_json(
                         HTTPStatus.OK,
                         {
-                            "name": cfg.account_name,
-                            "level": cfg.account_level,
-                            "prestige": cfg.account_prestige,
-                            "faction": cfg.account_faction,
+                            "mode": target_m,
+                            "name": upd["name"],
+                            "level": upd["level"],
+                            "prestige": upd["prestige"],
+                            "faction": upd["faction"],
+                            "profiles": _all_mode_profiles(cfg),
                         },
                     )
                     return
 
                 if path in ("/api/apps/tarkovtracker/connect", "/api/apps/tarkovtracker/sync"):
                     cfg = load_config()
-                    saved_tt = load_tracker_token()
+                    explicit_mode = str(req_obj.get("mode") or "").strip()
+                    slot_mode = normalize_tarkoide_mode(explicit_mode or cfg.default_mode)
+                    saved_tt = load_tracker_token(mode=slot_mode)
                     token_val = str(req_obj.get("token") or (saved_tt or {}).get("token") or "").strip()
                     host_val = str(
                         req_obj.get("host")
@@ -1749,40 +1827,56 @@ def create_http_server(
                     if not token_val:
                         self._send_json(
                             HTTPStatus.BAD_REQUEST,
-                            {"error": "Pegá tu token API de TarkovTracker primero."},
+                            {"error": f"Pegá tu token API de TarkovTracker para {slot_mode} primero."},
                         )
                         return
                     progress = fetch_tracker_account_and_progress(token=token_val, host=host_val)
+                    # If the user explicitly picked a mode slot (Regular vs PvpSeason), ALWAYS honor that slot
+                    # (TarkovTracker.org uses PVP tokens for both Permanent and Seasonal accounts!).
+                    mode_req = (
+                        normalize_tarkoide_mode(explicit_mode)
+                        if explicit_mode
+                        else (progress.get("mapped_tarkoide_mode") or slot_mode)
+                    )
                     save_tracker_token(
                         token_val,
                         host=host_val,
                         permissions=progress.get("token_permissions") or [],
                         game_mode=progress.get("token_game_mode") or "",
+                        note=progress.get("token_note") or "",
+                        mode=mode_req,
                     )
                     cfg.tarkovtracker_host = host_val
 
-                    prestige_check = detect_prestige_change(
-                        cfg.account_prestige,
-                        progress["prestige"],
-                        local_level=cfg.account_level,
-                        remote_level=progress["player_level"],
+                    cur_mode_prof = get_mode_account_profile(cfg, mode_req)
+                    prestige_check = (
+                        detect_prestige_change(
+                            cur_mode_prof["prestige"],
+                            progress["prestige"],
+                            local_level=cur_mode_prof["level"],
+                            remote_level=progress["player_level"],
+                        )
+                        if mode_req == "Regular"
+                        else {"prestige_increased": False, "previous_prestige": 0, "new_prestige": 0, "reason": "", "message": ""}
                     )
+                    upd_fields: Dict[str, Any] = {}
                     if progress["display_name"]:
-                        cfg.account_name = progress["display_name"]
+                        upd_fields["name"] = progress["display_name"]
                     if progress["player_level"] > 0:
-                        cfg.account_level = progress["player_level"]
+                        upd_fields["level"] = progress["player_level"]
                     if progress["faction"]:
-                        cfg.account_faction = progress["faction"]
-                    if not prestige_check["prestige_increased"] and progress["prestige"] >= cfg.account_prestige:
-                        cfg.account_prestige = progress["prestige"]
+                        upd_fields["faction"] = progress["faction"]
+                    if (
+                        mode_req == "Regular"
+                        and not prestige_check["prestige_increased"]
+                        and progress["prestige"] >= cur_mode_prof["prestige"]
+                    ):
+                        upd_fields["prestige"] = progress["prestige"]
+                    if upd_fields:
+                        set_mode_account_profile(cfg, mode_req, **upd_fields)
                     save_config(cfg)
                     _sync_portable_pmc_profile(cfg, prefer_push=True)
 
-                    # Prefer the token's own mapped mode (pvp -> Regular, seasonal -> PvpSeason) to prevent cross-mode mixups!
-                    mode_req = (
-                        progress.get("mapped_tarkoide_mode")
-                        or str(req_obj.get("mode") or cfg.default_mode or "Regular")
-                    )
                     diffs = []
                     push_plan = []
                     try:
@@ -1809,7 +1903,8 @@ def create_http_server(
                             "mode_used": mode_req,
                             "can_write": bool(progress.get("can_write")),
                             "token_game_mode": progress.get("token_game_mode") or "",
-                            "auto_push": bool(cfg.tarkovtracker_auto_push),
+                            "token_note": progress.get("token_note") or "",
+                            "auto_push": get_mode_tt_auto_push(cfg, mode_req),
                             "progress": progress,
                             "prestige_alert": prestige_check,
                             "differences": diffs,
@@ -1822,11 +1917,12 @@ def create_http_server(
 
                 if path == "/api/apps/tarkovtracker/push":
                     cfg = load_config()
-                    saved_tt = load_tracker_token()
+                    slot_mode = normalize_tarkoide_mode(req_obj.get("mode") or cfg.default_mode)
+                    saved_tt = load_tracker_token(mode=slot_mode)
                     if not saved_tt:
                         self._send_json(
                             HTTPStatus.BAD_REQUEST,
-                            {"error": "Primero conectá tu token de TarkovTracker."},
+                            {"error": f"Primero conectá tu token de TarkovTracker para {slot_mode}."},
                         )
                         return
                     updates = req_obj.get("updates") or []
@@ -1850,6 +1946,7 @@ def create_http_server(
                     self._send_json(
                         HTTPStatus.OK,
                         {
+                            "mode": slot_mode,
                             "pushed_tasks": pushed_tasks,
                             "pushed_level": pushed_level,
                             "host": saved_tt["host"],
@@ -1859,21 +1956,28 @@ def create_http_server(
 
                 if path == "/api/apps/tarkovtracker/settings":
                     cfg = load_config()
+                    slot_mode = normalize_tarkoide_mode(req_obj.get("mode") or cfg.default_mode)
                     if "auto_push" in req_obj:
-                        cfg.tarkovtracker_auto_push = bool(req_obj["auto_push"])
+                        set_mode_tt_auto_push(cfg, slot_mode, bool(req_obj["auto_push"]))
                         save_config(cfg)
                     self._send_json(
                         HTTPStatus.OK,
-                        {"auto_push": bool(cfg.tarkovtracker_auto_push)},
+                        {"mode": slot_mode, "auto_push": get_mode_tt_auto_push(cfg, slot_mode)},
                     )
                     return
 
                 if path == "/api/apps/tarkovtracker/disconnect":
-                    clear_tracker_token()
                     cfg = load_config()
-                    cfg.tarkovtracker_auto_push = False
+                    raw_m = req_obj.get("mode")
+                    slot_mode = normalize_tarkoide_mode(raw_m) if raw_m else None
+                    clear_tracker_token(mode=slot_mode)
+                    if slot_mode:
+                        set_mode_tt_auto_push(cfg, slot_mode, False)
+                    else:
+                        set_mode_tt_auto_push(cfg, "Regular", False)
+                        set_mode_tt_auto_push(cfg, "PvpSeason", False)
                     save_config(cfg)
-                    self._send_json(HTTPStatus.OK, {"connected": False})
+                    self._send_json(HTTPStatus.OK, {"connected": False, "mode": slot_mode or "all"})
                     return
 
                 if path == "/api/actions/sync":
@@ -2042,19 +2146,20 @@ def create_http_server(
                         allow_network_catalog=True,
                         cache_dir=cache_dir,
                     )
-                    # Auto-populate PMC account name & level if OCR saw them on Traders screen
+                    # Auto-populate PMC account name & level ONLY for the scanned target mode!
                     det_acc = report.get("detected_account")
+                    tmode_ocr = "PvpSeason" if gmode == "pvp-season" else "Regular"
                     if isinstance(det_acc, dict):
                         try:
                             cfg_acc = load_config()
-                            changed = False
-                            if det_acc.get("name") and not cfg_acc.account_name:
-                                cfg_acc.account_name = str(det_acc["name"])
-                                changed = True
-                            if int(det_acc.get("level") or 0) > cfg_acc.account_level:
-                                cfg_acc.account_level = int(det_acc["level"])
-                                changed = True
-                            if changed:
+                            cur_m_prof = get_mode_account_profile(cfg_acc, tmode_ocr)
+                            upd_ocr: Dict[str, Any] = {}
+                            if det_acc.get("name") and not cur_m_prof["name"]:
+                                upd_ocr["name"] = str(det_acc["name"])
+                            if int(det_acc.get("level") or 0) > int(cur_m_prof["level"] or 0):
+                                upd_ocr["level"] = int(det_acc["level"])
+                            if upd_ocr:
+                                set_mode_account_profile(cfg_acc, tmode_ocr, **upd_ocr)
                                 save_config(cfg_acc)
                         except Exception:  # noqa: BLE001
                             pass

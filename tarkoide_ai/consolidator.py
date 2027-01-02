@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from .config import default_app_data_dir, load_config
+from .config import default_app_data_dir, get_mode_account_profile, load_config
 from .local_db import empty_local_snapshot, load_local_db_snapshot
 from .store import (
     LoadedSnapshot,
@@ -936,12 +936,15 @@ class TarkoideConsolidator:
             "any_map_or_unmapped_quests": any_map,
         }
 
-    def _effective_user_faction(self, explicit_faction: Optional[str] = None) -> str:
+    def _effective_user_faction(
+        self, explicit_faction: Optional[str] = None, mode: Optional[str] = None
+    ) -> str:
         raw = (explicit_faction or "").strip().upper()
         if raw in ("BEAR", "USEC"):
             return raw
         try:
-            cfg_f = (load_config().account_faction or "").strip().upper()
+            prof = get_mode_account_profile(load_config(), mode)
+            cfg_f = (prof.get("faction") or "").strip().upper()
             if cfg_f in ("BEAR", "USEC"):
                 return cfg_f
         except Exception:  # noqa: BLE001
@@ -983,7 +986,7 @@ class TarkoideConsolidator:
                 "items": [],
             }
 
-        user_faction = self._effective_user_faction(faction)
+        user_faction = self._effective_user_faction(faction, mode=mode)
         scope_norm = (scope or "").strip().lower()
         if scope_norm not in ("active", "completed", "all"):
             scope_norm = "active_and_upcoming" if include_upcoming else "active"
@@ -1564,7 +1567,7 @@ class TarkoideConsolidator:
                     )
                 )
         else:
-            user_faction = self._effective_user_faction()
+            user_faction = self._effective_user_faction(mode=mode)
             seen_ids: set = set()
             for tid, task in cat_source.items():
                 seen_ids.add(tid)
@@ -1621,22 +1624,112 @@ class TarkoideConsolidator:
             has_prereqs = bool(task.get("taskRequirements"))
 
             goal_counts["all"] += 1
+            eval_by_goal: Dict[str, Dict[str, Any]] = {}
             for gid, _ in GOAL_DEFS:
                 if gid == "all":
                     continue
-                if _evaluate_goal(qid, qkappa, task, dist_map, gid, direct_only=direct_only) is not None:
+                ev_g = _evaluate_goal(qid, qkappa, task, dist_map, gid, direct_only=direct_only)
+                if ev_g is not None:
                     goal_counts[gid] += 1
+                    eval_by_goal[gid] = ev_g
 
             goal_eval: Optional[Dict[str, Any]] = None
+            goal_badges_list: List[Dict[str, Any]] = []
             if goal_norm != "all":
-                goal_eval = _evaluate_goal(qid, qkappa, task, dist_map, goal_norm, direct_only=direct_only)
+                goal_eval = eval_by_goal.get(goal_norm)
                 if goal_eval is None:
                     continue
+                goal_badges_list.append(
+                    {
+                        "goal_id": goal_norm,
+                        "badge": goal_eval["badge"],
+                        "detail": goal_eval["detail"],
+                        "steps": goal_eval["steps"],
+                    }
+                )
             else:
+                # Surface BOTH direct unlocks and closest upcoming future goal unlocks even when unfiltered!
+                # Order: direct Trader/Kappa/item unlocks first, then upcoming unlocks by fewest steps.
+                cat_priority = {
+                    "containers": 1,
+                    "meta_ammo": 2,
+                    "armor_plates": 3,
+                    "helmets": 4,
+                    "weapons": 5,
+                    "injectors": 6,
+                    "gear_crafts": 7,
+                    "kappa": 8,
+                }
+                highlights: List[Tuple[int, int, int, Dict[str, Any]]] = []
+                if trader_unlocks:
+                    tr_lbl = f"Trader: {', '.join(trader_unlocks)}"
+                    highlights.append(
+                        (
+                            0,
+                            0,
+                            0,
+                            {
+                                "goal_id": "trader",
+                                "badge": tr_lbl,
+                                "detail": f"Desbloquea comerciante {', '.join(trader_unlocks)}",
+                                "steps": 0,
+                            },
+                        )
+                    )
                 if qkappa:
-                    goal_eval = {"badge": "Kappa", "detail": "Requerida para Contenedor Kappa", "steps": 0, "bonus": 20}
-                elif trader_unlocks:
-                    goal_eval = {"badge": f"Trader: {', '.join(trader_unlocks)}", "detail": f"Desbloquea comerciante {', '.join(trader_unlocks)}", "steps": 0, "bonus": 50}
+                    highlights.append(
+                        (
+                            0,
+                            0,
+                            1,
+                            {
+                                "goal_id": "kappa",
+                                "badge": "Kappa",
+                                "detail": "Requerida para Contenedor Kappa",
+                                "steps": 0,
+                            },
+                        )
+                    )
+                for gid, ev_g in eval_by_goal.items():
+                    if gid == "kappa" and qkappa:
+                        continue
+                    st_val = int(ev_g.get("steps") or 0)
+                    tier = 0 if st_val == 0 else 1
+                    cprio = cat_priority.get(gid, 9)
+                    # Direct item unlocks sort right after Kappa; future unlocks sort by fewest steps then category
+                    highlights.append(
+                        (
+                            tier,
+                            st_val,
+                            cprio + (2 if tier == 0 else 0),
+                            {
+                                "goal_id": gid,
+                                "badge": ev_g["badge"],
+                                "detail": ev_g["detail"],
+                                "steps": st_val,
+                            },
+                        )
+                    )
+                highlights.sort(key=lambda x: (x[0], x[1], x[2], x[3]["badge"]))
+                seen_b: set = set()
+                for _, _, _, h_obj in highlights:
+                    b_txt = str(h_obj["badge"])
+                    if b_txt in seen_b:
+                        continue
+                    seen_b.add(b_txt)
+                    goal_badges_list.append(h_obj)
+
+                if goal_badges_list:
+                    first_h = goal_badges_list[0]
+                    all_details = " · ".join(
+                        str(h["detail"]) for h in goal_badges_list if h.get("detail")
+                    )
+                    goal_eval = {
+                        "badge": first_h["badge"],
+                        "detail": all_details or first_h["detail"],
+                        "steps": first_h["steps"],
+                        "bonus": 0,
+                    }
 
             base_score = (
                 (50 if trader_unlocks else 0)
@@ -1666,6 +1759,8 @@ class TarkoideConsolidator:
                     "goal_badge": goal_eval["badge"] if goal_eval else "",
                     "goal_detail": goal_eval["detail"] if goal_eval else "",
                     "goal_steps": goal_eval["steps"] if goal_eval else None,
+                    "goal_badges": goal_badges_list[:4],
+                    "goal_extra_count": max(0, len(goal_badges_list) - 2),
                     "wiki_link": qwiki,
                 }
             )
@@ -1735,10 +1830,11 @@ class TarkoideConsolidator:
         if player_level is None or player_prestige is None:
             try:
                 cfg_acc = load_config()
+                prof_acc = get_mode_account_profile(cfg_acc, mode)
                 if player_level is None:
-                    player_level = int(cfg_acc.account_level or 0)
+                    player_level = int(prof_acc.get("level") or 0)
                 if player_prestige is None:
-                    player_prestige = int(cfg_acc.account_prestige or 0)
+                    player_prestige = int(prof_acc.get("prestige") or 0)
             except Exception:  # noqa: BLE001
                 player_level = int(player_level or 0)
                 player_prestige = int(player_prestige or 0)

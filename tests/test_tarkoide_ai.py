@@ -3053,5 +3053,199 @@ class TestTarkoideAI(unittest.TestCase):
                     os.environ["TARKOIDE_APP_DATA"] = prev_env
 
 
+    def test_per_mode_tracker_profiles_startup_mode_unfiltered_goals_and_inraid_traders(self) -> None:
+        import os
+        from tarkoide_ai.config import (
+            get_mode_account_profile,
+            get_mode_tt_auto_push,
+            set_mode_account_profile,
+            set_mode_tt_auto_push,
+        )
+        from tarkoide_ai.tarkov_tracker import load_all_tracker_tokens
+
+        with tempfile.TemporaryDirectory() as tmp:
+            adir = Path(tmp) / "appdata"
+            cdir = Path(tmp) / "cache"
+            adir.mkdir()
+            cdir.mkdir()
+
+            # 1. Per-mode TarkovTracker tokens (including transparent v1 migration)
+            (adir / "tarkovtracker_token.json").write_text(
+                json.dumps({"token": "PVP_reg_legacy", "host": "tarkovtracker.org", "permissions": ["GP", "WP"], "game_mode": "pvp"}),
+                encoding="utf-8",
+            )
+            all_t1 = load_all_tracker_tokens(app_dir=adir)
+            self.assertEqual(all_t1["Regular"]["token"], "PVP_reg_legacy")
+            self.assertIsNone(all_t1["PvpSeason"])
+
+            # Saving PvpSeason token keeps Regular token 100% intact!
+            save_tracker_token(
+                "PVP_szn_token",
+                host="tarkovtracker.org",
+                permissions=["GP", "WP"],
+                game_mode="pvp",
+                mode="PvpSeason",
+                note="SeasonalCuenta",
+                app_dir=adir,
+            )
+            self.assertEqual(load_tracker_token(app_dir=adir, mode="Regular")["token"], "PVP_reg_legacy")
+            szn_tok = load_tracker_token(app_dir=adir, mode="PvpSeason")
+            self.assertEqual(szn_tok["token"], "PVP_szn_token")
+            self.assertEqual(szn_tok["note"], "SeasonalCuenta")
+
+            # Disconnecting PvpSeason leaves Regular untouched!
+            clear_tracker_token(app_dir=adir, mode="PvpSeason")
+            self.assertIsNone(load_tracker_token(app_dir=adir, mode="PvpSeason"))
+            self.assertEqual(load_tracker_token(app_dir=adir, mode="Regular")["token"], "PVP_reg_legacy")
+
+            # 2. In-raid traders (BTR Driver / Lightkeeper) active quests surfaced opt-in from TarkovTracker
+            btr_qid = "673f2cd5d3346c2167020484"
+            lk_qid = "63966faeea19ac7ed845db2c"
+            prap_qid = "5936d90786f7742b1420ba5b"
+            mini_cat = {
+                btr_qid: {"id": btr_qid, "name": "Shipping Delay - Part 2", "trader": {"name": "BTR Driver"}},
+                lk_qid: {"id": lk_qid, "name": "Information Source", "trader": {"name": "Lightkeeper"}},
+                prap_qid: {"id": prap_qid, "name": "Debut", "trader": {"name": "Prapor"}},
+            }
+            tt_diffs = compare_tracker_with_current_progress(
+                {"completed_task_ids": [], "active_task_ids": [btr_qid, lk_qid, prap_qid]},
+                current_quests=[],
+                catalog=mini_cat,
+            )
+            # Only BTR Driver & Lightkeeper surfaced from active_task_ids (NOT regular menu trader Prapor!)
+            self.assertEqual({d["quest_id"] for d in tt_diffs}, {btr_qid, lk_qid})
+            self.assertTrue(all(d["target_status"] == "Aceptada" and d["default_checked"] is False for d in tt_diffs))
+
+            # 3. Per-mode PMC profiles & auto-push flags completely isolated
+            cfg = TarkoideConfig(default_mode="PvpSeason")
+            set_mode_account_profile(cfg, "Regular", name="PermPMC", level=31, prestige=1, faction="USEC")
+            set_mode_account_profile(cfg, "PvpSeason", name="SeasonPMC", level=18, faction="BEAR")
+            set_mode_tt_auto_push(cfg, "Regular", True)
+            set_mode_tt_auto_push(cfg, "PvpSeason", False)
+            save_config(cfg, app_dir=adir)
+            reloaded = load_config(app_dir=adir)
+            self.assertEqual(get_mode_account_profile(reloaded, "Regular")["name"], "PermPMC")
+            self.assertEqual(get_mode_account_profile(reloaded, "Regular")["level"], 31)
+            self.assertEqual(get_mode_account_profile(reloaded, "PvpSeason")["name"], "SeasonPMC")
+            self.assertEqual(get_mode_account_profile(reloaded, "PvpSeason")["level"], 18)
+            self.assertEqual(get_mode_account_profile(reloaded, "PvpSeason")["faction"], "BEAR")
+            self.assertTrue(get_mode_tt_auto_push(reloaded, "Regular"))
+            self.assertFalse(get_mode_tt_auto_push(reloaded, "PvpSeason"))
+
+            # T2_Perfil Google Sheet round-trip preserves BOTH Regular & PvpSeason profiles!
+            perfil_rows: list = []
+
+            def fake_sheet_api(url: str, access_token: str = "", method: str = "GET", body=None):
+                u = urllib.parse.unquote(url)
+                if "fields=sheets.properties.title" in u:
+                    return {"sheets": [{"properties": {"title": "T2_Perfil"}}]}
+                if "T2_Perfil!A1:C" in u and method == "PUT":
+                    perfil_rows.clear()
+                    perfil_rows.extend((body or {}).get("values") or [])
+                    return {"updatedRows": len(perfil_rows)}
+                if "T2_Perfil!A2:C20" in u and method == "GET":
+                    return {"values": perfil_rows[1:] if len(perfil_rows) > 1 else []}
+                return {}
+
+            write_account_profile_to_sheet(
+                access_token="tok",
+                spreadsheet_id="sid",
+                name="PermPMC",
+                level=31,
+                prestige=1,
+                faction="USEC",
+                api_fn=fake_sheet_api,
+                mode_profiles={
+                    "Regular": get_mode_account_profile(reloaded, "Regular"),
+                    "PvpSeason": get_mode_account_profile(reloaded, "PvpSeason"),
+                },
+            )
+            rprof = read_account_profile_from_sheet(access_token="tok", spreadsheet_id="sid", api_fn=fake_sheet_api)
+            self.assertEqual(rprof["profiles"]["Regular"]["name"], "PermPMC")
+            self.assertEqual(rprof["profiles"]["PvpSeason"]["name"], "SeasonPMC")
+            self.assertEqual(rprof["profiles"]["PvpSeason"]["level"], 18)
+            self.assertEqual(rprof["profiles"]["PvpSeason"]["faction"], "BEAR")
+
+            # 4. Unfiltered prioritize_quests (goal="all") surfaces future goal unlocks directly!
+            q_start = "a1" * 12
+            q_end = "b2" * 12
+            rich_chain = {
+                q_start: {
+                    "id": q_start,
+                    "name": "Starter Quest",
+                    "trader": {"name": "Peacekeeper"},
+                    "traderLevel": 1,
+                    "map": {"name": "Customs"},
+                    "kappaRequired": False,
+                    "taskRequirements": [],
+                    "offerUnlocks": [],
+                    "craftUnlocks": [],
+                    "rewardItems": [],
+                },
+                q_end: {
+                    "id": q_end,
+                    "name": "Ammo Unlock Quest",
+                    "trader": {"name": "Peacekeeper"},
+                    "traderLevel": 3,
+                    "map": {"name": "Shoreline"},
+                    "kappaRequired": True,
+                    "taskRequirements": [{"task_id": q_start}],
+                    "offerUnlocks": [{"name": "5.56x45mm M855A1", "trader": "Peacekeeper", "level": 4}],
+                    "craftUnlocks": [],
+                    "rewardItems": [{"name": "T H I C C item case", "count": 1}],
+                },
+            }
+            apply_ocr_reconciliation_to_local_db(
+                mode="PvpSeason",
+                updates=[{"quest_id": q_start, "target_status": "Aceptada"}],
+                app_dir=adir,
+            )
+            snap_chain = load_local_db_snapshot(adir)
+            c_chain = TarkoideConsolidator(
+                snap_chain, rich_catalogs_by_mode={"pvp-season": rich_chain}
+            )
+            unfiltered = c_chain.prioritize_quests(mode="PvpSeason", scope="active", goal="all")
+            top_q = unfiltered["prioritized"][0]
+            self.assertEqual(top_q["quest_id"], q_start)
+            badges_txt = [b["badge"] for b in top_q["goal_badges"]]
+            self.assertTrue(any("THICC Item Case (+1)" in b for b in badges_txt), badges_txt)
+            self.assertTrue(any("M855A1" in b and "(+1)" in b for b in badges_txt), badges_txt)
+
+            # 5. Server-rendered zero-flash startup mode & PMC slot + per-mode HTTP API endpoints
+            prev_env = os.environ.get("TARKOIDE_APP_DATA")
+            os.environ["TARKOIDE_APP_DATA"] = str(adir)
+            server = create_http_server(host="127.0.0.1", port=0, cache_dir=cdir)
+            port = server.server_address[1]
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                base = f"http://127.0.0.1:{port}"
+                html = urllib.request.urlopen(base + "/", timeout=5).read().decode("utf-8")
+                # Frame-0 HTML starts straight in PvpSeason with SeasonPMC & SZN badge (zero flash!)
+                self.assertIn("const INITIAL_DEFAULT_MODE = ('PvpSeason' === 'PvpSeason')", html)
+                self.assertIn('<option value="PvpSeason" selected>PvpSeason (Seasonal)</option>', html)
+                self.assertIn('<b id="accSlotName">SeasonPMC</b>', html)
+                self.assertIn('<span class="account-prestige" id="accSlotPrestige">SZN</span>', html)
+                self.assertIn('<span class="account-lvl" id="accSlotLevel">Nivel 18</span>', html)
+                for marker in ('id="ttModeSelect"', 'id="accModeBadge"', 'id="inRaidTradersBar"', "openRouteIds", "routeCache"):
+                    self.assertIn(marker, html)
+
+                acc_reg = json.loads(urllib.request.urlopen(base + "/api/account?mode=Regular", timeout=5).read().decode("utf-8"))
+                acc_szn = json.loads(urllib.request.urlopen(base + "/api/account?mode=PvpSeason", timeout=5).read().decode("utf-8"))
+                self.assertEqual(acc_reg["name"], "PermPMC")
+                self.assertEqual(acc_szn["name"], "SeasonPMC")
+                self.assertEqual(acc_szn["faction"], "BEAR")
+
+                tt_st = json.loads(urllib.request.urlopen(base + "/api/apps/tarkovtracker/status?mode=PvpSeason", timeout=5).read().decode("utf-8"))
+                self.assertFalse(tt_st["modes"]["PvpSeason"]["connected"])
+                self.assertTrue(tt_st["modes"]["Regular"]["connected"])
+            finally:
+                server.shutdown()
+                server.server_close()
+                if prev_env is None:
+                    os.environ.pop("TARKOIDE_APP_DATA", None)
+                else:
+                    os.environ["TARKOIDE_APP_DATA"] = prev_env
+
+
 if __name__ == "__main__":
     unittest.main()
